@@ -7276,6 +7276,13 @@ def analyze_agent_daily_issues() -> dict:
                 if main_res and "error" not in main_res:
                     save_ai_cache("market_scenarios_latest", main_res, 12)
                     main_scenario_ok = True
+                    # 날짜별 기록도 함께 — 06:10·15:40 슬롯이 만든 시나리오는 아침 보충 루프의
+                    #   ensure_today_scenario_log(08~11시)에만 기대고 있어, 오후 생성분은 기록에서 빠졌다.
+                    try:
+                        from db import save_daily_market_log
+                        save_daily_market_log("scenarios", main_res)
+                    except Exception as le:
+                        print(f"[agent main scenario] 날짜별 기록 실패: {le}")
             else:
                 main_scenario_ok = True  # 이미 있음
         except Exception as me:

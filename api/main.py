@@ -280,6 +280,11 @@ def _daily_issue_loop():
                     main_res = generate_market_scenarios()
                     if main_res and "error" not in main_res:
                         save_ai_cache("market_scenarios_latest", main_res, 12)
+                        try:
+                            from db import save_daily_market_log
+                            save_daily_market_log("scenarios", main_res)   # 날짜별 기록(오후 재시작 시 누락 방지)
+                        except Exception:
+                            pass
                         print("[daily issue] 메인 시나리오 캐시 보강 생성 완료")
             except Exception as me:
                 print(f"[daily issue] 메인 시나리오 보강 실패: {me}")
