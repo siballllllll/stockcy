@@ -833,6 +833,37 @@ _MAIN_SCENARIO_ATTEMPTS: dict = {}   # {date: 시도횟수} — 실패 무한 �
 _LAST_JUDGE_DATE = ""
 _JUDGE_ATTEMPTS: dict = {}           # 시장 판단 실패 재시도 상한 (v3.208.0)
 
+def _notify_scenario_failure(today: str, error) -> None:
+    """[v3.226.0] 그날 시나리오 3회 시도가 모두 실패하면 텔레그램 1회(무과금).
+    11-25~12-03 크레딧 소진으로 7거래일이 빈 걸 아무도 몰랐다 — 로그에만 남았기 때문.
+    연속 결측 거래일 수를 같이 보여 줘 '며칠째 비었는지'가 한눈에 보이게 한다."""
+    try:
+        from db import load_ai_cache, save_ai_cache, load_daily_market_log
+        if load_ai_cache(f"scenario_fail_notified_{today}"):
+            return   # 재시작해도 같은 날 두 번 안 보낸다
+        import datetime as _dt
+        from telegram_bot import send_message, short_error, esc
+        miss, d = 0, _dt.date.fromisoformat(today)
+        for _ in range(30):   # 오늘 포함, 거꾸로 세며 평일 중 기록 없는 날
+            if d.weekday() < 5:
+                if load_daily_market_log(str(d), "scenarios"):
+                    break
+                miss += 1
+            d -= _dt.timedelta(days=1)
+        reason = short_error(error)
+        tip = ("충전 후 오전 11시 전이면 그날 바로 다시 만듭니다. 그 뒤면 다음 날 06:10부터."
+               if "크레딧" in reason else "백엔드 로그(backend.log)의 [main scenario] 줄을 확인하세요.")
+        msg = (f"🚨 <b>오늘 시나리오 생성 실패</b> · {today[5:].replace('-', '/')}\n\n"
+               f"원인: <b>{esc(reason)}</b>\n"
+               f"연속 결측: <b>{miss}거래일째</b> (빠진 날은 소급 불가)\n\n"
+               f"{esc(tip)}")
+        if send_message(msg):
+            save_ai_cache(f"scenario_fail_notified_{today}", {"sent": True}, 24)
+            print(f"[main scenario] 실패 알림 발송 ({today}, 연속 {miss}일)")
+    except Exception as e:
+        print(f"[main scenario] 실패 알림 오류: {e}")
+
+
 def _main_scenario_morning_loop():
     """평일 아침(08~11시) 오늘 메인 시나리오 캐시가 없으면 1회 생성.
     06:10 미국장 슬롯을 PC가 꺼져 놓치거나 월요일(06:10 슬롯 없음)인 빈틈을 메운다.
@@ -861,7 +892,10 @@ def _main_scenario_morning_loop():
                 else:
                     _MAIN_SCENARIO_ATTEMPTS[today] = _MAIN_SCENARIO_ATTEMPTS.get(today, 0) + 1
                     from ai_engine import generate_market_scenarios
-                    res = generate_market_scenarios()
+                    try:
+                        res = generate_market_scenarios()
+                    except Exception as _ge:   # 예외도 실패로 세야 3회째에 알림이 나간다
+                        res = {"error": str(_ge)}
                     if res and "error" not in res:
                         save_ai_cache("market_scenarios_latest", res, 16)   # 16h — 아침 생성이 밤까지 커버
                         try:
@@ -873,6 +907,8 @@ def _main_scenario_morning_loop():
                     else:
                         print(f"[main scenario] 아침 보충 실패 ({_MAIN_SCENARIO_ATTEMPTS[today]}/3회) — "
                               f"{'오늘 중단' if _MAIN_SCENARIO_ATTEMPTS[today] >= 3 else '다음 틱 재시도'} ({today})")
+                        if _MAIN_SCENARIO_ATTEMPTS[today] >= 3:
+                            _notify_scenario_failure(today, (res or {}).get("error", "결과 없음"))
             # 그날 시장 판단 (v3.208.0) — 오늘 시나리오가 생긴 뒤 1회. 시나리오가 어느 경로로
             #   만들어졌든(시작 시·아침 보충·화면 요청) 오늘 날짜 로그만 읽으므로 여기 한 곳이면 된다.
             #   국내 판단은 09:00 전에 만든 것만 채점된다(pre_open) — 5분 틱이라 08:3x 생성분은 제때 잡힌다.

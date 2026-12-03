@@ -879,31 +879,73 @@ def latest_curator_insight() -> dict:
 
 
 def format_league_briefing() -> str:
-    """리그 진행 브리핑 (텔레그램 자동 발송용) — 순위·1라운드 진행률·매트릭스 상위 셀.
-    터미널/Claude 세션과 무관하게 백엔드 스케줄러(월·목 16:40)가 발송한다."""
+    """리그 진행 브리핑 (텔레그램 자동 발송용) — 한눈에 읽히게 핵심만.
+    터미널/Claude 세션과 무관하게 백엔드 스케줄러(월·목 16:40)가 발송한다.
+    [v3.226.0] 15개 전략 × 2줄 나열 → 상위 3·메인·랜덤 기준선·기준선 아래 전략만.
+    전체 순위는 /performance 화면에 있다."""
+    import re
+    from datetime import datetime as _dt
+    from telegram_bot import esc
     s = shadow_league_status()
     players = s.get("players", [])
+
+    def _short(p):   # "섀도우 C (이슈×구간) ⭐검증중" → "C 이슈×구간"
+        lab = str(p.get("label") or p.get("owner") or "")
+        lab = lab.replace("⭐검증중", "").replace("섀도우 ", "").strip()
+        m = re.match(r"^(.*?)\s*\((.*)\)$", lab)
+        if m:
+            lab = f"{m.group(1)} {m.group(2)}"
+        return esc(lab)
+
+    def _stat(p):
+        wr, avg, n = p.get("win_rate"), p.get("avg_pct"), p.get("realized_trades") or 0
+        wr_s = f"{wr:.1f}%" if wr is not None else "—"
+        avg_s = f"{avg:+.2f}%" if avg is not None else "—"
+        return f"승률 <b>{wr_s}</b> · 평균 {avg_s} · {n}건"
+
     ranked = sorted(players, key=lambda p: (p.get("win_rate") if p.get("win_rate") is not None else -1), reverse=True)
-    lines = [f"🥊 섀도우 리그 브리핑 ({s.get('as_of', '')})", ""]
-    for i, p in enumerate(ranked, 1):
-        wr = p.get("win_rate"); avg = p.get("avg_pct"); n = p.get("realized_trades") or 0
-        lines.append(f"{i}. {p.get('label')}")
-        lines.append(f"   실현 {n}건 · 승률 {wr if wr is not None else '—'}% · 평균 {('%+.2f%%' % avg) if avg is not None else '—'} · 보유 {p.get('open_positions')}종목")
+    rank_of = {p.get("owner"): i for i, p in enumerate(ranked, 1)}
+    rand = next((p for p in players if p.get("owner") == "SHADOW_E"), None)
+    main = next((p for p in players if p.get("owner") == "AI_AGENT"), None)
+    rand_wr = (rand or {}).get("win_rate")
+
+    wd = "월화수목금토일"[_dt.now().weekday()]
+    L = [f"🥊 <b>섀도우 리그</b> · {_dt.now():%m/%d}({wd})", ""]
+    L.append("🏆 <b>상위 3</b>")
+    for i, p in enumerate(ranked[:3], 1):
+        L.append(f"{['🥇','🥈','🥉'][i-1]} {_short(p)}\n     {_stat(p)}")
+    if main:
+        L += ["", f"🤖 <b>메인 AI</b> {rank_of.get('AI_AGENT')}위/{len(ranked)}\n     {_stat(main)}"]
+    if rand_wr is not None:
+        below = [p for p in players if p.get("owner") not in ("SHADOW_E",)
+                 and p.get("win_rate") is not None and p["win_rate"] < rand_wr]
+        L += ["", f"🎲 랜덤 기준선 승률 {rand_wr:.1f}%"]
+        if below:
+            names = ", ".join(_short(p).split(" ")[0] for p in sorted(below, key=lambda p: p["win_rate"]))
+            L.append(f"⚠️ 랜덤보다 못한 전략 {len(below)}개: {names}")
+        else:
+            L.append("✅ 모든 전략이 랜덤보다 나음")
+
     cells = (s.get("synthesis") or {}).get("cells") or []
     if cells:
-        lines += ["", "🧩 전략×상황 매트릭스 상위:"]
-        for c in cells[:5]:
-            lines.append(f"· {str(c['strategy']).replace('SHADOW_', '섀도우 ')} × {c['situation']}: 승률 {c['win_rate']}% (평균 {c['avg_pct']:+.2f}%, {c['n']}건)")
-    else:
-        lines += ["", "🧩 매트릭스: 아직 표본 5건+ 셀 없음 (수집 중)"]
+        L += ["", "🧩 <b>잘 먹히는 조합</b> (표본 5건+)"]
+        for c in cells[:3]:
+            stg = esc(str(c["strategy"]).replace("SHADOW_", ""))
+            L.append(f"· {stg} × {esc(c['situation'])} — {c['win_rate']}% ({c['avg_pct']:+.2f}%, {c['n']}건)")
+
     shadow_done = sum(min(30, p.get("realized_trades") or 0) for p in players
                       if str(p.get("owner", "")).startswith("SHADOW"))
-    lines += ["", f"📈 1라운드 진행률: {shadow_done}/180 (전략당 실현 30건 목표)",
-              "→ 달성 시 상황별 통합 패턴 1차 합성 + 2라운드(보유기간 리그) 시작"]
+    goal = 30 * sum(1 for p in players if str(p.get("owner", "")).startswith("SHADOW"))
+    if shadow_done < goal:
+        L += ["", f"📈 1라운드 {shadow_done}/{goal} (전략당 30건)"]
+
     ins = latest_curator_insight()
-    if ins.get("commentary"):
-        lines += ["", f"🧠 큐레이터 코멘트 ({ins.get('date')}):", ins["commentary"]]
-    return "\n".join(lines)
+    com = str(ins.get("commentary") or "").strip()
+    if com and "실패" not in com[:20] and "Error" not in com:
+        L += ["", f"🧠 <b>큐레이터</b> ({esc(ins.get('date'))})", esc(com[:500])]
+
+    L += ["", "<i>전체 순위 → 성과 화면 › 섀도우 리그</i>"]
+    return "\n".join(L)
 
 
 def shadow_synthesis(min_n: int = 5) -> dict:
