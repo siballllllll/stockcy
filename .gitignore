@@ -48,3 +48,9 @@ data_csv/ai_usage.jsonl
 data_csv/fx_historical_cache.json
 data_csv/pullback_universe.json
 data_csv/pullback_universe_us.json
+
+# watchdog runtime
+.watchdog_state.json
+.watchdog_paused
+watchdog.log
+watchdog.log.old

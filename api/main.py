@@ -909,6 +909,23 @@ def _main_scenario_morning_loop():
                               f"{'오늘 중단' if _MAIN_SCENARIO_ATTEMPTS[today] >= 3 else '다음 틱 재시도'} ({today})")
                         if _MAIN_SCENARIO_ATTEMPTS[today] >= 3:
                             _notify_scenario_failure(today, (res or {}).get("error", "결과 없음"))
+            # 오늘 시나리오 텔레그램 1통 (v3.227.0) — 어느 경로로 만들어졌든 날짜별 기록이 생기면 1회.
+            #   보낸 표시는 ai_cache에 둬서 재시작해도 같은 날 두 번 안 간다. 주말·11시 이후 생성분은 안 보냄.
+            if now.weekday() < 5 and 6 <= now.hour < 11:
+                try:
+                    from db import load_ai_cache, save_ai_cache, load_daily_market_log
+                    _sk = f"scenario_alert_sent_{today}"
+                    if not load_ai_cache(_sk):
+                        _log = load_daily_market_log(today, "scenarios")
+                        if _log and _log.get("issues"):
+                            from ai_engine import compose_main_scenario_alert
+                            from telegram_bot import send_message
+                            _txt = compose_main_scenario_alert(_log)
+                            if _txt and send_message(_txt):
+                                save_ai_cache(_sk, {"sent": True}, 24)
+                                print(f"[main scenario] 텔레그램 발송 ({today}, 이슈 {len(_log['issues'])}개)")
+                except Exception as _ae:
+                    print(f"[main scenario] 텔레그램 발송 오류: {_ae}")
             # 그날 시장 판단 (v3.208.0) — 오늘 시나리오가 생긴 뒤 1회. 시나리오가 어느 경로로
             #   만들어졌든(시작 시·아침 보충·화면 요청) 오늘 날짜 로그만 읽으므로 여기 한 곳이면 된다.
             #   국내 판단은 09:00 전에 만든 것만 채점된다(pre_open) — 5분 틱이라 08:3x 생성분은 제때 잡힌다.

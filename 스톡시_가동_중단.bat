@@ -4,6 +4,9 @@ echo ====================================================
 echo        Stockcy Stop
 echo ====================================================
 
+echo [*] Pausing watchdog (intentional stop - it will NOT auto-restart)...
+type nul > "%~dp0.watchdog_paused"
+
 echo [*] Step 1: Killing multiprocessing child workers first (reload mode)...
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'python.exe') -and ($_.CommandLine -like '*multiprocessing.spawn*' -or $_.CommandLine -like '*spawn_main*') } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; Write-Host ('[OK] killed child PID ' + $_.ProcessId) } catch {} }"
 

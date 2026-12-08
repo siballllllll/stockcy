@@ -7694,6 +7694,47 @@ def send_scenario_alert() -> dict:
         return {"sent": False, "error": str(e)}
 
 
+def compose_main_scenario_alert(data: dict) -> str:
+    """[v3.227.0] 오늘의 메인 시나리오를 텔레그램 1통으로 — 이슈마다 3줄(제목·우세 시나리오·종목).
+    상세(배경·체크포인트·타점)는 앱 시나리오 화면 몫. 빈 데이터면 ""."""
+    from datetime import datetime
+    issues = (data or {}).get("issues") or []
+    if not issues:
+        return ""
+    now = datetime.now()
+    wd = "월화수목금토일"[now.weekday()]
+    U = {"긴급": "🔴", "주의": "🟠", "관찰": "🟢"}
+    D = {"강세": "📈", "약세": "📉", "혼조": "↔️"}
+    L = [f"🧭 <b>오늘의 시나리오</b> · {now:%m/%d}({wd}) · 이슈 {len(issues)}개"]
+
+    def _names(br, fld, n=3):
+        out = []
+        for s in (br.get(fld) or [])[:n]:
+            nm = s.get("name") or s.get("ticker")
+            if nm:
+                out.append(_tg_escape(nm))
+        return out
+
+    for it in issues[:8]:
+        title = _tg_escape(str(it.get("title") or "")[:60])
+        tag = {"신규": " 🆕", "새국면": " 🔄"}.get(str(it.get("scout_status") or ""), "")
+        L.append(f"\n{U.get(it.get('urgency'), '▪️')} <b>{title}</b>{tag}")
+        brs = it.get("scenarios") or []
+        if not brs:
+            continue
+        br = max(brs, key=lambda b: b.get("probability_pct") or 0)
+        d = str(br.get("market_direction") or "")
+        L.append(f"   {D.get(d, '▶')} {_tg_escape(br.get('label', ''))} {br.get('probability_pct', '?')}% {_tg_escape(d)}"
+                 f" — {_tg_escape(str(br.get('title') or '')[:38])}")
+        up = _names(br, "rising_stocks") or _names(br, "theme_stocks")
+        dn = _names(br, "falling_stocks", 2)
+        parts = ([f"▲ {', '.join(up)}"] if up else []) + ([f"▼ {', '.join(dn)}"] if dn else [])
+        if parts:
+            L.append("   " + "   ".join(parts))
+    L.append("\n<i>배경·체크포인트·타점 → 시나리오 화면</i>")
+    return "\n".join(L)
+
+
 def compose_scenario_tracking_alert_message() -> tuple:
     """추적 완료된 시나리오 종목의 '등장가 대비 수익률'을 요약한 텔레그램 메시지.
     DB의 d1/d3/d7 수익률 중 가장 성숙한 값을 사용(네트워크/순환참조 없음). 반환 (text, meta)."""
