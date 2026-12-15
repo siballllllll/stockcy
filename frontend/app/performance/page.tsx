@@ -377,7 +377,7 @@ function EngineScoreboard() {
   const scrO = scr?.overall ?? {};
 
   const engines = [
-    { name: "🤖 AI추천", n: rec?.measured ?? 0, win: recH?.win_rate ?? null, avg: recH?.avg_return ?? null, note: "단타발굴·종목분석 추천의 7일 후 성과", href: "" },
+    { name: "🤖 AI추천", n: rec?.measured ?? 0, win: recH?.win_rate ?? null, avg: recH?.avg_return ?? null, note: `종목분석 등급(추천·중간추천·비추천)의 7일 후 · 분석일 종가 진입 · 비추천은 시장보다 더 빠져야 적중${rec?.total ? ` (분석 ${rec.total}건 중 채점 ${rec.measured ?? 0}건)` : ""}`, href: "" },
     { name: "📈 시나리오", n: scnN, win: scnWin, avg: scnAvg, note: scnNote, href: "" },
     // [v3.214.0] 스크리너·에이전트도 시나리오처럼 시장 대비·비용 차감. 건수는 7일 결과가 찬 것만.
     { name: "🔍 복합스크리너", n: scrO.count_d7 ?? scr?.total_picks_backtested ?? 0, win: scrO.win_rate_d7 ?? null, avg: scrO.avg_d7_return ?? null, note: "패턴 스크리너 픽 7일 후 · 코스피 대비", href: "" },

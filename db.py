@@ -2783,34 +2783,67 @@ def load_portfolio_snapshot_series(owner: str, days: int = 90) -> list:
         return []
 
 
+_REC_STATS_CACHE: dict = {"at": 0.0, "data": None}
+
+
 def load_ai_recommendation_stats() -> dict:
-    """AI추천(ai_recommendations) 사후 성과 집계 — 적중률/평균수익률(d1/d3/d7).
-    '비추천' 등급은 하락 적중(수익률<0)을 성공으로 간주(방향성 기준)."""
+    """AI추천(종목분석 등급) 사후 성과 — 1/3/7일, 같은 기간 시장 대비·비용 차감 (v3.231.0).
+
+    [v3.231.0] 종전엔 ai_recommendations를 봤는데 그 테이블은 기록 경로가 없어 0행이라
+    승률 탭 'AI추천' 카드가 영원히 빈칸이었다. v3.140.0부터 성과 추적이 붙은 analysis_history로
+    옮기고, 기준도 다른 엔진(v3.214.0)과 같게 맞춘다: 분석일 종가 진입, 같은 거래일 오프셋의
+    지수(코스피/S&P500) 수익률을 빼고 비용(국내 0.21%·미국 0.15%)을 넘어야 적중.
+    '비추천'은 시나리오 피해 역할처럼 부호를 뒤집는다(시장보다 더 빠져야 적중).
+    '분석 오류' 등급은 판단이 아니라서 뺀다. 지수 조회가 있어 6시간 캐시."""
+    import time as _time
+    now = _time.time()
+    if _REC_STATS_CACHE["data"] is not None and now - _REC_STATS_CACHE["at"] < 6 * 3600:
+        return _REC_STATS_CACHE["data"]
     try:
         conn = get_db_conn(); cur = conn.cursor()
-        cur.execute("""SELECT rating, d1_return, d3_return, d7_return
-                       FROM ai_recommendations WHERE d7_return IS NOT NULL""")
+        cur.execute("""SELECT ticker, market, rating, analysis_time, d1_return, d3_return, d7_return
+                       FROM analysis_history WHERE d7_return IS NOT NULL""")
         rows = [dict(r) for r in cur.fetchall()]
-        cur.execute("SELECT COUNT(*) AS n FROM ai_recommendations")
+        cur.execute("SELECT COUNT(*) AS n FROM analysis_history")
         total = dict(cur.fetchone() or {}).get("n", 0)
         conn.close()
-        n = len(rows)
-        if n == 0:
-            return {"measured": 0, "total": total, "horizons": []}
+        rows = [r for r in rows if "오류" not in str(r.get("rating") or "")]
+        if not rows:
+            out = {"measured": 0, "total": total, "horizons": [], "basis": "market_excess"}
+            _REC_STATS_CACHE.update(at=now, data=out)
+            return out
 
-        def _is_bear(rating): return "비추천" in str(rating or "")
+        from ai_engine import _make_bench_lookup
+        bench = _make_bench_lookup()
+        acc = {k: [] for k in ("d1_return", "d3_return", "d7_return")}
+        for r in rows:
+            mk_raw = str(r.get("market") or "").strip().upper()
+            is_us = (mk_raw == "US") if mk_raw in ("US", "KR") else any(c.isalpha() for c in str(r["ticker"]))
+            mk = "us" if is_us else "kr"
+            fee = 0.15 if is_us else 0.21
+            sign = -1.0 if "비추천" in str(r.get("rating") or "") else 1.0
+            try:
+                d0 = datetime.fromisoformat(str(r["analysis_time"])[:19]).date()
+            except Exception:
+                continue
+            b1, b3, b7, _, _ = bench(d0, "close", mk)
+            for key, b in (("d1_return", b1), ("d3_return", b3), ("d7_return", b7)):
+                v = r.get(key)
+                if v is None or b is None:
+                    continue
+                e = sign * (float(v) - b)          # 역할 반영 시장 대비 초과
+                acc[key].append((e, e > fee))
         out_h = []
         for label, key in [("1일", "d1_return"), ("3일", "d3_return"), ("7일", "d7_return")]:
-            vals = [(r[key], _is_bear(r["rating"])) for r in rows if r.get(key) is not None]
+            vals = acc[key]
             if not vals:
                 continue
-            # 방향 적중: 추천=상승(>0) / 비추천=하락(<0)
-            wins = sum(1 for v, bear in vals if ((v < 0) if bear else (v > 0)))
-            avg = sum(v for v, _ in vals) / len(vals)
             out_h.append({"horizon": label, "n": len(vals),
-                          "win_rate": round(wins / len(vals) * 100, 1),
-                          "avg_return": round(avg, 2)})
-        return {"measured": n, "total": total, "horizons": out_h}
+                          "win_rate": round(sum(1 for _, w in vals if w) / len(vals) * 100, 1),
+                          "avg_return": round(sum(e for e, _ in vals) / len(vals), 2)})
+        out = {"measured": len(rows), "total": total, "horizons": out_h, "basis": "market_excess"}
+        _REC_STATS_CACHE.update(at=now, data=out)
+        return out
     except Exception as e:
         print(f"load_ai_recommendation_stats error: {e}")
         return {"measured": 0, "total": 0, "horizons": [], "error": str(e)}
