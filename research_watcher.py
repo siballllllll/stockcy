@@ -82,6 +82,27 @@ def _norm_ticker(t):
     return t if (t.isalpha() and 1 <= len(t) <= 5) else None
 
 
+_REPLAY_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_csv", "research_watch_replay.jsonl")
+
+
+def _log_replay(prompt: str, raw: str, resp, n_posts: int, n_issues: int):
+    """[v3.230.0] 입력 프롬프트와 출력을 그대로 남긴다 — 나중에 같은 입력을 다른 모델에 보내 짝비교하기 위해.
+    Google이 12-01부터 gemini-2.5-flash를 3.5-flash-lite로 재라우팅한 뒤 이슈 추출이 0.98→0.34/글로 줄었는데,
+    프롬프트가 저장되지 않아 '엄격해진 것'인지 '놓치는 것'인지 가를 수 없었다(V32). 끄기: RESEARCH_REPLAY_LOG=0."""
+    if os.getenv("RESEARCH_REPLAY_LOG", "1") == "0":
+        return
+    try:
+        import json as _json
+        from datetime import datetime as _dt
+        model = getattr(resp, "model_version", None) or getattr(resp, "model", None) or ""
+        rec = {"ts": _dt.now().strftime("%Y-%m-%d %H:%M:%S"), "model": str(model),
+               "n_posts": n_posts, "n_issues": n_issues, "prompt": prompt, "raw": raw}
+        with open(_REPLAY_LOG, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:
+        print(f"[research watch] 재현 로그 저장 실패: {e}")
+
+
 def run_research_watch(push: bool = True, limit_per: int = 6) -> dict:
     """채널 수집 → 신규 글만 AI 요약 → 텔레그램 브리핑 푸시."""
     if not _channels():
@@ -135,6 +156,7 @@ def run_research_watch(push: bool = True, limit_per: int = 6) -> dict:
         else:
             raw = getattr(resp, "text", None) or ""
         issues = _parse_json_array(raw)
+        _log_replay(prompt, raw, resp, len(new_posts[:12]), len(issues))
     except Exception as e:
         print(f"[research watch] AI 요약 실패: {e}")
 

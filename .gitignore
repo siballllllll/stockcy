@@ -54,3 +54,4 @@ data_csv/pullback_universe_us.json
 .watchdog_paused
 watchdog.log
 watchdog.log.old
+data_csv/research_watch_replay.jsonl
