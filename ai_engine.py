@@ -729,6 +729,31 @@ def _get_openai_client():
     return _OPENAI_CLIENT
 
 
+def _is_reasoning_openai(model: str) -> bool:
+    """[v3.228.0 V31] 추론형 모델(gpt-5·6 세대, o-시리즈)은 4o-mini와 파라미터가 다르다(10-26 실측):
+    temperature 거부 · max_tokens 대신 max_completion_tokens(추론 토큰 포함) ·
+    웹검색과 JSON 모드 동시 사용 불가. 이름으로 가른다."""
+    m = (model or "").lower()
+    return m.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+
+
+def _openai_create_dropping(fn, kw, tries=3):
+    """400 'Unsupported parameter: X'면 X만 떼고 다시 보낸다(모델·SDK 버전 차이 흡수)."""
+    for _ in range(tries):
+        try:
+            return fn(**kw)
+        except Exception as e:
+            msg = str(e)
+            for p in ("temperature", "reasoning_effort", "reasoning", "max_completion_tokens", "text"):
+                if p in kw and f"'{p}'" in msg:
+                    print(f"[openai] {kw.get('model')} '{p}' 거부 → 빼고 재시도")
+                    kw.pop(p)
+                    break
+            else:
+                raise
+    return fn(**kw)
+
+
 def _call_openai(prompt, use_search=False, temperature=0.7, response_mime_type=None,
                  timeout_sec=None, max_output_tokens=8000, model=None, _source=None) -> LLMResponse:
     """OpenAI API 호출 헬퍼 (Chat Completions / Responses 호환 + 지연시간 및 비용 로깅).
@@ -750,7 +775,10 @@ def _call_openai(prompt, use_search=False, temperature=0.7, response_mime_type=N
             _usage_src = "unknown"
 
     _timeout = timeout_sec if timeout_sec else _API_TIMEOUT_SEC
-    target_model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    target_model = model or os.getenv("OPENAI_MODEL", "gpt-6-luna")
+    _reasoning = _is_reasoning_openai(target_model)
+    # V24 그림자 비교: @low가 4o-mini와 판단 98.4% 일치·비용 x1.09. @none은 타임아웃이 잦았다.
+    _effort = os.getenv("OPENAI_REASONING_EFFORT", "low").strip() or "low"
     client = _get_openai_client()
 
     start_t = _t.perf_counter()
@@ -782,10 +810,14 @@ def _call_openai(prompt, use_search=False, temperature=0.7, response_mime_type=N
             }
             if max_output_tokens:
                 kwargs["max_output_tokens"] = max_output_tokens
-            if want_json:
+            if _reasoning:
+                # 추론형: temperature 거부, 검색+JSON 모드 동시 불가 → 프롬프트 지시만으로 JSON을 받는다.
+                kwargs.pop("temperature", None)
+                kwargs["reasoning"] = {"effort": _effort}
+            elif want_json:
                 kwargs["text"] = {"format": {"type": "json_object"}}
             try:
-                response = client.responses.create(**kwargs)
+                response = _openai_create_dropping(client.responses.create, kwargs)
             except Exception as _je:
                 # 구조화 파라미터를 지원하지 않는 SDK/모델이면 그것만 떼고 재시도한다.
                 # (프롬프트 지시는 남으므로 JSON 요구 자체는 유지된다)
@@ -812,14 +844,20 @@ def _call_openai(prompt, use_search=False, temperature=0.7, response_mime_type=N
                 "temperature": temperature,
                 "timeout": _timeout,
             }
-            if max_output_tokens:
+            if _reasoning:
+                kwargs.pop("temperature", None)
+                kwargs["reasoning_effort"] = _effort
+                if max_output_tokens:
+                    # max_completion_tokens는 추론 토큰까지 포함한다 — 본문이 잘리지 않게 여유를 둔다.
+                    kwargs["max_completion_tokens"] = int(max_output_tokens) + 2000
+            elif max_output_tokens:
                 kwargs["max_tokens"] = max_output_tokens
 
             # JSON 응답 요청 처리 — prompt에 'json' 단어가 포함되어야 json_object 모드가 동작함
             if response_mime_type == "application/json" or "json" in prompt.lower():
                 kwargs["response_format"] = {"type": "json_object"}
 
-            response = client.chat.completions.create(**kwargs)
+            response = _openai_create_dropping(client.chat.completions.create, kwargs)
             latency = _t.perf_counter() - start_t
 
             res_text = response.choices[0].message.content or ""

@@ -174,7 +174,7 @@ async def get_ai_stats(days: int = 7, _admin: dict = Depends(require_admin)):
     # 현재 프로바이더 설정
     import os as _os
     current_provider = _os.environ.get("AI_PROVIDER", "gemini")
-    current_model_openai = _os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+    current_model_openai = _os.environ.get("OPENAI_MODEL", "gpt-6-luna")
 
     return {
         "period_days": days,
@@ -191,7 +191,7 @@ async def get_ai_provider(_admin: dict = Depends(require_admin)):
     import os
     return {
         "provider": os.environ.get("AI_PROVIDER", "gemini"),
-        "openai_model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        "openai_model": os.environ.get("OPENAI_MODEL", "gpt-6-luna"),
         "gemini_key_set": bool(os.environ.get("GEMINI_API_KEY")),
         "openai_key_set": bool(os.environ.get("OPENAI_API_KEY")),
     }
@@ -199,7 +199,7 @@ async def get_ai_provider(_admin: dict = Depends(require_admin)):
 
 class ProviderSwitchRequest(BaseModel):
     provider: str   # "openai" | "gemini" | "hybrid" | "benchmark"
-    openai_model: str = ""  # "gpt-4o-mini" | "gpt-4o" | ""
+    openai_model: str = ""  # "gpt-6-luna" | "gpt-4o-mini"(2027-01-14 종료) | ""
 
 
 @router.post("/ai-provider/switch")
@@ -220,7 +220,7 @@ async def switch_ai_provider(req: ProviderSwitchRequest, _admin: dict = Depends(
     return {
         "success": True,
         "provider": os.environ["AI_PROVIDER"],
-        "openai_model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        "openai_model": os.environ.get("OPENAI_MODEL", "gpt-6-luna"),
         "message": f"AI 프로바이더가 '{req.provider}'로 즉시 전환되었습니다.",
     }
 

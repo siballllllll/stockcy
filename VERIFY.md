@@ -1069,6 +1069,12 @@ AI 확률을 흐리게 내리고 옆에 '📏 실측 적중'(최근 8주 방향�
 **할 일.** ① `_call_openai`의 temperature·max_tokens(→max_completion_tokens)·검색+JSON 동시 불가 처리 ② 단가표(ai_engine.py) ③ 전환일을 여기 기록 —
 이 날을 기준으로 적중률·ML 학습셋을 나눠 볼 수 있어야 한다 ④ 전환 전에 그림자 BUY 갈림 건수와 d3·d7 성적을 한 번 더 본다.
 **완료 기준.** OPENAI_MODEL이 gpt-6-luna로 바뀌고 에이전트 스캔이 하루 정상 도는 것.
+**12-15 진행 (v3.228.0).** ① 끝 — `_call_openai`가 추론형 모델을 이름으로 가려 temperature를 빼고
+max_completion_tokens(본문+2000)·reasoning_effort=`OPENAI_REASONING_EFFORT`(기본 low)를 넣는다. 검색 경로는 JSON 모드를 빼고
+프롬프트 지시로 받는다. 거부된 파라미터는 떼고 재시도. 코드 기본값도 gpt-6-luna. ② 단가표엔 이미 있음.
+④ 60일 그림자: @low 판단 일치 98.4%(515건)·JSON 96.3/96.2%·비용 x1.09, d3 정답률 73.1/72.3%·d7 72.3/72.7% — 차이 없음, 전환 OK.
+**남은 것(사용자).** OpenAI 크레딧이 11-25부터 0(insufficient_quota) — 충전 전엔 실호출 검증 불가, 지금은 전부 Gemini로 넘어간다.
+충전 후 `.env`의 OPENAI_MODEL을 gpt-6-luna로 바꾸고(또는 줄 삭제) 백엔드 재시작 → 그날을 전환일로 여기 적는다.
 
 ## V32. Gemini 현행 vs 신형 — 쌓인 기록 무과금 채점 (V24 후속, 판정 2026-11-16)
 **왜.** 두 모델의 추천 종목이 다른데 어느 쪽이 나은지 모른다. 그림자는 11-03에 껐고 쌓인 리서치 감시 기록으로 7일 성적만 본다. 과금 0.
