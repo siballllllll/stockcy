@@ -668,7 +668,7 @@ function ConfluencePerformance() {
       <div style={{ fontSize: "0.64rem", color: thin ? "var(--color-warning)" : "var(--color-muted)", lineHeight: 1.5 }}>
         {thin
           ? "⚠️ 표본이 적어 아직 결론을 낼 수 없습니다. 한쪽이 좋아 보여도 우연일 수 있습니다 (d7 20건 이상에서 판단)."
-          : "대조군은 '패턴스크리너가 잡았지만 다른 엔진과 겹치지 않은' 종목입니다. 겹친 쪽이 더 낫지 않다면 교차검증의 전제가 틀린 것입니다."}
+          : "대조군은 '단일 엔진 픽'(다른 엔진과 겹치지 않은 종목)입니다. 12-15 판정: ×2는 대조군보다 못했습니다 — 2개 겹침은 신호가 아닙니다. ×3+는 표본이 적어 계속 측정 중입니다."}
       </div>
     </div>
   );
@@ -676,7 +676,8 @@ function ConfluencePerformance() {
 
 function ConfluenceTab({ onSelect }: { onSelect: (s: StockInfo) => void }) {
   const [days, setDays] = useState(7);
-  const [minEngines, setMinEngines] = useState(2);
+  // V14 판정(12-15): ×2 d7 30.5%(187건) < 단일 엔진 42.0%(400건) → 기본 보기를 ×3+로.
+  const [minEngines, setMinEngines] = useState(3);
   const [mkFilter, setMkFilter] = useState<"all" | "kr" | "us">("all");
   const [sort, setSort] = useState<CfSort>("strength");
 
@@ -737,8 +738,8 @@ function ConfluenceTab({ onSelect }: { onSelect: (s: StockInfo) => void }) {
       <ExitGuidance />
       <div style={{ fontSize: "0.8rem", color: "var(--color-muted)", lineHeight: 1.6 }}>
         🎯 여러 AI 엔진(시나리오·패턴스크리너·AI타점포착·에이전트·AI추천)이 <b style={{ color: "var(--color-text)" }}>최근 {days}일 내 동시에</b> 잡은 종목입니다.
-        독립 신호가 겹치면 승률이 높아진다는 <b style={{ color: "var(--color-text)" }}>가설</b>이며, 아래 실측 표가 그 가설을 검증합니다.
-        점수(×N)는 겹친 엔진 수, 그 안의 순서는 신호 강도입니다.
+        실측(12-15) 결과 <b style={{ color: "var(--color-text)" }}>2개 겹침(×2)은 단일 엔진 픽보다 7일 승률이 낮았습니다</b>(30.5% vs 42.0%) — ×2는 참고용입니다.
+        3개 이상 겹침(×3+)은 지금까지 10건 모두 올랐지만 표본이 작아 계속 측정 중입니다. 점수(×N)는 겹친 엔진 수, 그 안의 순서는 신호 강도입니다.
       </div>
 
       <ConfluencePerformance />
@@ -763,7 +764,7 @@ function ConfluenceTab({ onSelect }: { onSelect: (s: StockInfo) => void }) {
 
       {sorted.length === 0 ? (
         <div className="stockcy-card p-8 text-center text-zinc-500 text-sm">
-          조건에 맞는 종목이 없습니다. 기간을 늘리거나 겹침 기준을 ×2로 낮춰 보세요.
+          조건에 맞는 종목이 없습니다. 기간을 늘려 보세요. (×2는 실측상 단일 엔진보다 못해 참고용입니다)
         </div>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "12px" }}>
@@ -790,7 +791,9 @@ function ConfluenceTab({ onSelect }: { onSelect: (s: StockInfo) => void }) {
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div title={p.name} style={{ fontWeight: 800, fontSize: "0.92rem", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden", wordBreak: "keep-all", lineHeight: 1.25, cursor: "default" }}>{p.name}</div>
-                    <div style={{ fontSize: "0.68rem", color: "var(--color-muted)" }}>{p.ticker} · {isKr ? "🇰🇷 국내" : "🇺🇸 미국"}</div>
+                    <div style={{ fontSize: "0.68rem", color: "var(--color-muted)" }}>{p.ticker} · {isKr ? "🇰🇷 국내" : "🇺🇸 미국"}
+                      {p.score <= 2 && <span title="12-15 실측: ×2는 단일 엔진 픽보다 7일 승률이 낮았다" style={{ marginLeft: "6px", color: "var(--color-warning)" }}>· 참고용(×2 실측 열위)</span>}
+                    </div>
                   </div>
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
