@@ -111,7 +111,7 @@ def _worker():
             _process(item)
         except Exception as e:
             print(f"[situation] {item.get('ticker')} 기록 실패: {e}")
-        time.sleep(1.0)   # 외부 사이트 예의 — 하루 수십~백여 건이라 충분히 여유
+        time.sleep(2.0)   # 외부 사이트 예의 — 시나리오 한 번에 60~80종목이 몰려도 구글 뉴스 429를 피한다
 
 
 def _process(item: dict):
@@ -213,6 +213,9 @@ def _news(ticker: str, name: str, market: str = "") -> dict:
         q, loc = f'"{ticker}" stock', "hl=en&gl=US&ceid=US:en"
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}+when:7d&{loc}"
     resp = requests.get(url, headers=_UA, timeout=8)
+    if resp.status_code == 429:   # 구글 뉴스 요청 한도 — 한 번 물러섰다 다시
+        time.sleep(30)
+        resp = requests.get(url, headers=_UA, timeout=8)
     resp.raise_for_status()
     now = datetime.now().astimezone()
     arts = []
