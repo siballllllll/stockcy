@@ -527,6 +527,42 @@ def start_shadow_pattern_scheduler():
     print("[shadow pattern] 섀도우 실측 패턴표 스케줄러 시작 (토 09시 이후 1회)")
 
 
+# ── 이긴 쪽 공통점 주간 리포트 (v3.232.0, VERIFY.md V35) ─────────────────────
+# 실패 회피가 아니라 '이기는 쪽의 공통점'을 매주 다시 잰다(시나리오 종목 + 섀도우 확정 거래).
+# 토 09:40(섀도우 패턴표 뒤) 한 번, 파일이 8일 넘게 묵었으면 아무 날이나 한 번. DB+지수만 써 과금 0.
+# 보기·제안용 — 시나리오·에이전트에 자동 반영하지 않는다.
+def _winner_patterns_loop():
+    import winner_patterns as _wp
+    from datetime import datetime
+    last = ""
+    _time.sleep(300)
+    while True:
+        try:
+            now = datetime.now()
+            today = now.strftime("%Y-%m-%d")
+            built = str(_wp.load().get("built_at", ""))[:10]
+            stale = (not built) or (now - datetime.strptime(built, "%Y-%m-%d")).days >= 8
+            due = now.weekday() == 5 and (now.hour, now.minute) >= (9, 40) and built != today
+            if last != today and (due or stale):
+                last = today
+                r = _wp.build()
+                print(f"[winner patterns] 이긴 쪽 {len(r['winners'])} · 진 쪽 {len(r['losers'])}")
+                try:
+                    from telegram_bot import send_message
+                    send_message(_wp.format_telegram(r))
+                except Exception as e:
+                    print(f"[winner patterns] 텔레그램 실패: {e}")
+        except Exception as e:
+            print(f"[winner patterns] 계산 실패: {e}")
+        _time.sleep(1800)
+
+
+@app.on_event("startup")
+def start_winner_patterns_scheduler():
+    _threading.Thread(target=_winner_patterns_loop, daemon=True, name="winner-patterns").start()
+    print("[winner patterns] 이긴 쪽 공통점 주간 리포트 스케줄러 시작 (토 09:40)")
+
+
 @app.on_event("startup")
 def start_autopsy_scheduler():
     t = _threading.Thread(target=_autopsy_loop, daemon=True)

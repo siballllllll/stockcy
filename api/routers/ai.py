@@ -1287,6 +1287,15 @@ def resume_gap_bulk_job_if_any():
 
 # ── 리딩방 패턴 AI 분석 ────────────────────────────────────────────────────────
 
+@router.get("/winner-patterns")
+async def winner_patterns(rebuild: bool = False, _user: dict = Depends(get_current_user)):
+    """이긴 쪽 공통점 주간 리포트(V35) — 저장본, rebuild=true면 다시 계산(과금 0)."""
+    import winner_patterns as _wp
+    if rebuild:
+        return await asyncio.to_thread(_wp.build)
+    return _wp.load()
+
+
 @router.get("/shadow-pattern-stats")
 async def shadow_pattern_stats(_user: dict = Depends(get_current_user)):
     """[v3.225.0] 섀도우 실측 패턴표(매주 토 재계산) — 매수 순간 차트 상태별 시장 대비 승률. DB 조회 0·과금 0."""
