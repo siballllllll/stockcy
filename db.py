@@ -4280,6 +4280,12 @@ def save_scenario_stocks(scenario_keyword: str, scenario_title: str, stocks: lis
             )
             if market in ("kr", "us"):
                 quote_targets.append((cursor.lastrowid, ticker))
+                # 상황 기록(v3.233.0) — 등장 순간의 공시·뉴스·토론방 분위기. 메모리 큐만, DB는 나중에 별도 연결.
+                try:
+                    import situation_log as _sl
+                    _sl.enqueue("scenario", ticker, name, market, ref=f"{role}·{scenario_title}")
+                except Exception:
+                    pass
             # 자체 ML 학습 샘플로도 기록 (피해=하락기대는 제외, 상승 기대 종목만)
             # ⚠️ cursor를 넘겨야 한다 — 여기는 이미 INSERT로 쓰기 트랜잭션이 열린 지점이라
             #    별도 커넥션을 열면 자기 락을 자기가 기다리는 데드락이 된다(v3.156.0).

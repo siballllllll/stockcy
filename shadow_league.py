@@ -344,6 +344,11 @@ def _buy(cur, owner: str, tk: str, name: str, market: str, price: float, qty: in
                updated_time, trade_source, trade_type, buy_reason, add_count, first_buy_price, add_log)
            VALUES (?, ?, ?, ?, ?, ?, ?, '섀도우', '가상', ?, 0, ?, NULL)""",
         (owner, tk, name, qty, float(price), f"섀도우 자동 매수 ({owner})", now, note, float(price)))
+    try:   # 상황 기록(v3.233.0) — 신규 매수만(추매 제외). 메모리 큐에 넣기만 한다.
+        import situation_log as _sl
+        _sl.enqueue("shadow", tk, name, "kr" if market == "국내" else "us", ref=owner)
+    except Exception:
+        pass
     return True
 
 

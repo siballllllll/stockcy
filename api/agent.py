@@ -1065,6 +1065,11 @@ def _run_one_scan(force: bool = False) -> dict:
                     ai_holdings[ticker] = new_item  # 즉시 동기화
                     save_portfolio_to_gsheet(ai_portfolio, owner=AI_OWNER_NAME)
                     _pos_state_write(ticker, peak=current_price, partial=False)   # 트레일링 고점 초기화
+                    try:   # 상황 기록(v3.233.0) — 매수 순간의 공시·뉴스·토론방 분위기
+                        import situation_log as _sl
+                        _sl.enqueue("agent", ticker, name, "kr" if market == "국내" else "us", ref=source_korean)
+                    except Exception:
+                        pass
                     
                     # [노이즈 절감] AI 모의매매는 학습 목적 — 매수 텔레그램 알림 비활성.
                     #   체결·학습 기록은 위에서 완료됨. 결과는 앱 내 AI 포트폴리오에서 확인.

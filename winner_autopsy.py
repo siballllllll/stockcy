@@ -133,6 +133,11 @@ def run_daily_autopsy() -> dict:
                  1 if int(scenario_map.get(w["ticker"], 0)) > 0 else 0,
                  1 if (f.get("vol_ratio") or 0) >= 2.0 else 0,
                  now))
+            try:   # 상황 기록(v3.233.0) — ⚠️ 오른 '뒤'의 분위기(전조 아님). source로 분리해 분석.
+                import situation_log as _sl
+                _sl.enqueue("autopsy", w["ticker"], w["name"], "kr", ref=f"+{w['gain']}%")
+            except Exception:
+                pass
             saved += 1
         except Exception as e:
             logger.error(f"[autopsy] {w['ticker']} 해부 실패: {e}")
