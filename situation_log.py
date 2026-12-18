@@ -84,7 +84,8 @@ def enqueue(source: str, ticker: str, name: str = "", market: str = "", ref: str
         return
     try:
         tk = str(ticker).strip()
-        mk = "kr" if tk.isdigit() else ("us" if str(market).lower() in ("us", "미국", "") else str(market).lower())
+        _m = str(market or "").lower()
+        mk = "kr" if (tk.isdigit() or _m in ("kr", "국내")) else ("us" if _m in ("us", "미국", "") else _m)
         if tk.isdigit():
             tk = tk.zfill(6)
         _Q.put_nowait({"source": source, "ticker": tk, "name": str(name or ""), "market": mk,
@@ -175,13 +176,13 @@ def collect(ticker: str, name: str, market: str) -> dict:
     out: dict = {"errors": []}
     for fn in ((_disclosures,) if market == "kr" else ()) + (_news,) + ((_crowd,) if market == "kr" else ()):
         try:
-            out.update(fn(ticker, name))
+            out.update(fn(ticker, name, market))
         except Exception as e:
             out["errors"].append(f"{fn.__name__}: {str(e)[:120]}")
     return out
 
 
-def _disclosures(ticker: str, name: str) -> dict:
+def _disclosures(ticker: str, name: str, market: str = "kr") -> dict:
     import requests
     import dart
     key = dart._dart_key()
@@ -200,12 +201,13 @@ def _disclosures(ticker: str, name: str) -> dict:
     return {"disc_n7": len(items), "disc_types": types, "disc_titles": titles[:15]}
 
 
-def _news(ticker: str, name: str) -> dict:
+def _news(ticker: str, name: str, market: str = "") -> dict:
     import requests
     import urllib.parse
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
-    if ticker.isdigit():
+    # 국내 판정은 market으로 — 신형 KRX 코드는 영문이 섞인다(0015S0 등). 숫자 여부로 가르면 영문 검색이 나간다.
+    if market == "kr" or ticker.isdigit():
         q, loc = f'"{name or ticker}"', "hl=ko&gl=KR&ceid=KR:ko"
     else:
         q, loc = f'"{ticker}" stock', "hl=en&gl=US&ceid=US:en"
@@ -238,7 +240,7 @@ def _tone(text: str) -> int:
     return 1 if b > s else (-1 if s > b else 0)
 
 
-def _crowd(ticker: str, name: str) -> dict:
+def _crowd(ticker: str, name: str, market: str = "kr") -> dict:
     import requests
     posts, offset = [], None
     for _ in range(3):   # 최대 300개
