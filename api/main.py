@@ -529,21 +529,25 @@ def start_shadow_pattern_scheduler():
 
 # ── 이긴 쪽 공통점 주간 리포트 (v3.232.0, VERIFY.md V35) ─────────────────────
 # 실패 회피가 아니라 '이기는 쪽의 공통점'을 매주 다시 잰다(시나리오 종목 + 섀도우 확정 거래).
-# 토 09:40(섀도우 패턴표 뒤) 한 번, 파일이 8일 넘게 묵었으면 아무 날이나 한 번. DB+지수만 써 과금 0.
+# 토 09:40(섀도우 패턴표 뒤) 한 번 — 놓쳤으면(잠자기) 깨어난 뒤 바로. DB+지수만 써 과금 0.
 # 보기·제안용 — 시나리오·에이전트에 자동 반영하지 않는다.
 def _winner_patterns_loop():
     import winner_patterns as _wp
-    from datetime import datetime
+    from datetime import datetime, timedelta
     last = ""
     _time.sleep(300)
     while True:
         try:
             now = datetime.now()
             today = now.strftime("%Y-%m-%d")
-            built = str(_wp.load().get("built_at", ""))[:10]
-            stale = (not built) or (now - datetime.strptime(built, "%Y-%m-%d")).days >= 8
-            due = now.weekday() == 5 and (now.hour, now.minute) >= (9, 40) and built != today
-            if last != today and (due or stale):
+            built_at = str(_wp.load().get("built_at", ""))[:16]
+            # 가장 최근 '토 09:40' — 노트북이 잠들어 그 시각을 놓쳤으면 깨어난 뒤 바로 따라잡는다
+            # (12-19 토는 금 18:50~월 08:29 잠자기라 통째로 건너뛰었다).
+            _sat = (now - timedelta(days=(now.weekday() - 5) % 7)).replace(hour=9, minute=40, second=0, microsecond=0)
+            if _sat > now:
+                _sat -= timedelta(days=7)
+            due = (not built_at) or built_at < _sat.strftime("%Y-%m-%d %H:%M")
+            if last != today and due:
                 last = today
                 r = _wp.build()
                 print(f"[winner patterns] 이긴 쪽 {len(r['winners'])} · 진 쪽 {len(r['losers'])}")
