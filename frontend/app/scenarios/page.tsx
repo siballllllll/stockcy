@@ -80,6 +80,13 @@ interface IssueDeepAnalysis {
   key_levels?: Array<{ name: string; level: string; meaning: string }>;
   watch_calendar?: Array<{ date: string; event: string; why: string }>;
   linkages?: Linkage[];
+  actor_chain?: ActorChain | null;
+}
+
+// v3.234.0 행위자 연쇄 — 누가 무엇에 묶여서 누가 어떻게 움직이는가 (마지막 check는 수급으로 채점)
+interface ActorChain {
+  steps?: Array<{ actor?: string; bind?: string; action?: string }>;
+  check?: { who?: string; target?: string; ticker?: string; direction?: string; within_days?: number | string };
 }
 
 interface Issue {
@@ -1015,6 +1022,40 @@ function IssuePanel({ issue }: { issue: Issue }) {
                 );
               })}
             </div>
+          </div>
+        );
+      })()}
+
+      {/* 행위자 연쇄 (v3.234.0) — 누가 무엇에 묶여서 누가 움직이는가. 마지막 예측은 수급으로 채점된다. */}
+      {(() => {
+        const ch = issue.deep_analysis?.actor_chain;
+        const steps = ch?.steps ?? [];
+        if (!ch || steps.length < 2) return null;
+        const ck = ch.check;
+        const sell = String(ck?.direction || "").includes("매도");
+        return (
+          <div style={{ background: "rgba(255,255,255,0.025)", border: "1px solid var(--color-border)", borderLeft: "3px solid #38bdf8", borderRadius: "8px", padding: "10px 14px" }}>
+            <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "var(--color-muted)", marginBottom: "8px" }}>
+              🧩 행위자 연쇄 <span style={{ fontWeight: 500 }}>— 누가 무엇에 묶여서, 누가 어떻게 움직이는가</span>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "7px" }}>
+              {steps.map((s, i) => (
+                <div key={i} style={{ fontSize: "0.83rem", lineHeight: 1.55, display: "flex", gap: "8px" }}>
+                  <span style={{ color: "#38bdf8", fontWeight: 800, minWidth: "14px" }}>{i + 1}</span>
+                  <div>
+                    <strong style={{ color: "var(--color-text)" }}>{s.actor}</strong>
+                    {s.bind && <span style={{ color: "var(--color-warning)", fontSize: "0.75rem", marginLeft: "6px" }}>({s.bind})</span>}
+                    {s.action && <div style={{ color: "var(--color-muted)" }}>→ {s.action}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {ck?.who && (
+              <div style={{ marginTop: "9px", fontSize: "0.78rem", fontWeight: 700, color: sell ? "var(--color-danger)" : "var(--color-success)" }}>
+                채점 예측: {ck.target} {ck.who} {ck.direction} · {ck.within_days}영업일 안
+                <span style={{ color: "var(--color-muted)", fontWeight: 500 }}> — 실제 수급으로 맞았는지 확인합니다</span>
+              </div>
+            )}
           </div>
         );
       })()}

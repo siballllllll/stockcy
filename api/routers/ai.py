@@ -1296,6 +1296,13 @@ async def winner_patterns(rebuild: bool = False, _user: dict = Depends(get_curre
     return _wp.load()
 
 
+@router.get("/actor-chains")
+async def actor_chains_list(limit: int = 60, _user: dict = Depends(get_current_user)):
+    """행위자 연쇄 예측(V36) — 시나리오가 쓴 '누가 묶여서 누가 움직인다' 예측과 수급 채점 결과."""
+    import actor_chains as _ac
+    return await asyncio.to_thread(_ac.load, max(1, min(limit, 300)))
+
+
 @router.get("/shadow-pattern-stats")
 async def shadow_pattern_stats(_user: dict = Depends(get_current_user)):
     """[v3.225.0] 섀도우 실측 패턴표(매주 토 재계산) — 매수 순간 차트 상태별 시장 대비 승률. DB 조회 0·과금 0."""

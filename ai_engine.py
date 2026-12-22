@@ -1699,6 +1699,17 @@ def _deep_dive_issue(stub: dict) -> dict:
         "- from/to에는 위 rising/falling/theme_stocks에 실제로 넣은 종목명을 그대로 쓰세요. \n"
         "  '후공정 장비 기업'같은 업종 일반명은 그 이슈에 해당 종목을 넣지 않았을 때만 허용합니다 — \n"
         "  일반명으로 쓰면 어느 종목을 봐야 하는지 알 수 없어 쓸모가 없습니다.\n"
+        "【행위자 연쇄(actor_chain) 규칙 — v3.234.0 신규】\n"
+        "- 이 이슈 때문에 어떤 주체(정부·연기금·외국인·기관·개인·기업·중앙은행 등)가 무엇에 묶이거나\n"
+        "  무엇을 노리게 되고, 그 결과 다른 주체가 어떻게 움직이는지를 2~4단계로 쓰세요.\n"
+        "  예: 정치 일정 때문에 연기금 리밸런싱 중단 → 연기금의 국내주식 비중 초과가 해소되지 못한 채 노출\n"
+        "  → 외국인이 받쳐줄 매수 주체가 없다고 보고 먼저 순매도.\n"
+        "- 각 단계의 bind에는 강제(규제·의무·한도·만기)나 유인(차익·평가·선거) 중 무엇 때문인지를 쓰세요.\n"
+        "  '투자심리 악화'처럼 누가 왜 움직이는지 없는 단계는 금지.\n"
+        "- check는 실제 수급 데이터로 맞았는지 확인할 단 하나의 예측입니다:\n"
+        "  who=외국인/기관/개인, target=코스피·코스닥 또는 국내 종목명, ticker=KOSPI·KOSDAQ 또는 6자리 코드,\n"
+        "  direction=순매수/순매도, within_days=1~10 영업일.\n"
+        "- ⛔ 뚜렷한 연쇄가 없으면 actor_chain은 null. 대부분의 이슈는 null이 정상입니다. 억지로 만든 연쇄는 채점에서 드러납니다.\n"
         "【확률 규칙】 A+B=100. 근거가 한쪽에 기울면 과감하게 벌리고(예: 78/22, 27/73), 팽팽하면 50/50이라고 "
         "정직하게 쓰세요. 억지로 벌린 숫자는 실제 적중률과 대조해 검증되므로 무의미합니다.\n"
         "- 이슈마다 확률 분포가 달라야 합니다. 모든 이슈가 60/40·65/35처럼 똑같이 나오면 잘못된 것입니다.\n- 확률은 실제 확신도만큼만 세밀하게 쓰세요. 70%면 70, 73%라고 볼 근거가 있으면 73입니다. 5의 배수로 반올림하지 마세요 — 근거가 그만큼 정밀하지 않다면 그건 확신도가 낮다는 뜻이지 숫자를 둥글게 만들 이유가 아닙니다.\n\n"
@@ -1712,7 +1723,8 @@ def _deep_dive_issue(stub: dict) -> dict:
         '    "background": "이 이슈의 구조적 배경과 이해관계 (2~3문장 — 왜 지금 중요한가)",\n'
         '    "key_levels": [{"name": "관전 지표/가격 (예: 코스피, 환율, BTC, 미10년물)", "level": "구체적 수치·레벨", "meaning": "돌파/이탈 시 의미 한 줄"}],\n'
         '    "watch_calendar": [{"date": "MM-DD", "event": "향후 1~2주 내 관련 일정·발표", "why": "왜 중요한지 한 줄"}],\n'
-        '    "linkages": [{"from": "먼저 움직이는 종목/섹터", "to": "따라 움직이는 종목", "relation": "밸류체인 상류→하류/대체재/경쟁/전방수요/수급전이", "mechanism": "무엇을 통해 전달되는지 1문장 (매출·수주·재고·판가·수급)", "direction": "동행 또는 역행", "lag": "동시/1~2일/주 단위/분기 단위/불명"}]\n'
+        '    "linkages": [{"from": "먼저 움직이는 종목/섹터", "to": "따라 움직이는 종목", "relation": "밸류체인 상류→하류/대체재/경쟁/전방수요/수급전이", "mechanism": "무엇을 통해 전달되는지 1문장 (매출·수주·재고·판가·수급)", "direction": "동행 또는 역행", "lag": "동시/1~2일/주 단위/분기 단위/불명"}],\n'
+        '    "actor_chain": {"steps": [{"actor": "주체", "bind": "무엇에 묶이거나 무엇을 노리는가", "action": "그래서 하는 행동"}], "check": {"who": "외국인/기관/개인", "target": "코스피/코스닥 또는 종목명", "ticker": "KOSPI/KOSDAQ 또는 6자리", "direction": "순매수/순매도", "within_days": 5}} 또는 null\n'
         "  },\n"
         '  "scenarios": [\n'
         "    {\n"
@@ -1842,6 +1854,13 @@ def generate_market_scenarios() -> dict:
         today_str = _dt.now().strftime("%Y-%m-%d")
         for it in deep_issues:
             it.setdefault("first_seen", today_str)
+        try:   # 행위자 연쇄 예측 기록 [v3.234.0] — 새로 딥다이브한 이슈만(이월분은 같은 예측의 중복)
+            import actor_chains as _ac
+            _n = _ac.record(deep_issues)
+            if _n:
+                print(f"[actor chain] {_n}건 기록")
+        except Exception as ae:
+            print(f"[actor chain] 기록 실패: {ae}")
 
         carried = _carry_over_issues(carry_stubs)
         issues = (deep_issues + carried)[:_SCENARIO_DEEP_MAX + _SCENARIO_CARRY_MAX]

@@ -554,6 +554,10 @@ def _winner_patterns_loop():
                 try:
                     from telegram_bot import send_message
                     send_message(_wp.format_telegram(r))
+                    import actor_chains as _ac   # 행위자 연쇄 예측 성적도 같은 주간 묶음으로 [v3.234.0]
+                    _msg = _ac.format_telegram()
+                    if _msg:
+                        send_message(_msg)
                 except Exception as e:
                     print(f"[winner patterns] 텔레그램 실패: {e}")
         except Exception as e:
@@ -565,6 +569,32 @@ def _winner_patterns_loop():
 def start_winner_patterns_scheduler():
     _threading.Thread(target=_winner_patterns_loop, daemon=True, name="winner-patterns").start()
     print("[winner patterns] 이긴 쪽 공통점 주간 리포트 스케줄러 시작 (토 09:40)")
+
+
+def _actor_chain_loop():
+    """행위자 연쇄 — 평일 15:40~23:59 사이 30분마다 시장 수급(당일 값만 받을 수 있다)을 덮어쓰고,
+    18시 이후 한 번 채점한다. 잠자기로 놓친 날의 시장 수급은 되살릴 수 없다."""
+    import actor_chains as _ac
+    from datetime import datetime
+    graded = ""
+    _time.sleep(240)
+    while True:
+        try:
+            now = datetime.now(); today = now.strftime("%Y-%m-%d")
+            if now.weekday() < 5 and (now.hour, now.minute) >= (15, 40):
+                _ac.collect_market_daily()
+                if now.hour >= 18 and graded != today:
+                    graded = today
+                    print(f"[actor chain] 채점 {_ac.grade()}")
+        except Exception as e:
+            print(f"[actor chain] 실패: {e}")
+        _time.sleep(1800)
+
+
+@app.on_event("startup")
+def start_actor_chain_scheduler():
+    _threading.Thread(target=_actor_chain_loop, daemon=True, name="actor-chains").start()
+    print("[actor chain] 행위자 연쇄 수급 수집·채점 스케줄러 시작 (평일 15:40~, 채점 18시~)")
 
 
 @app.on_event("startup")
