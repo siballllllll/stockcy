@@ -250,8 +250,13 @@ def _crowd(ticker: str, name: str, market: str = "kr") -> dict:
         params = {"discussionType": "domesticStock", "itemCode": ticker, "pageSize": 100}
         if offset:
             params["offset"] = offset
-        r = requests.get("https://m.stock.naver.com/front-api/discussion/list",
-                         params=params, headers=_UA, timeout=8).json()
+        try:
+            r = requests.get("https://m.stock.naver.com/front-api/discussion/list",
+                             params=params, headers=_UA, timeout=8).json()
+        except requests.exceptions.ConnectionError:   # 장 초반 네이버 연결 끊김 — 한 번 물러섰다 다시
+            time.sleep(20)
+            r = requests.get("https://m.stock.naver.com/front-api/discussion/list",
+                             params=params, headers=_UA, timeout=8).json()
         res = r.get("result") or {}
         batch = res.get("posts") or []
         posts += batch
