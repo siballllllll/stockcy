@@ -412,17 +412,29 @@ _LAST_CURATOR_DATE = ""
 def _curator_loop():
     global _LAST_CURATOR_DATE
     import datetime as _dt
+    retry_at = None   # AI 코멘트만 실패했을 때 30분 뒤 한 번 더 (v3.235.1)
     while True:
         try:
             now = _dt.datetime.now()
             today = now.strftime("%Y-%m-%d")
+            from shadow_league import curator_daily_report
             if (now.weekday() < 5
                 and now.hour == 16 and now.minute >= 20
                 and _LAST_CURATOR_DATE != today):
-                from shadow_league import curator_daily_report
                 r = curator_daily_report()
                 _LAST_CURATOR_DATE = today
                 print(f"[curator] 일일 리포트 저장: {today} ({len(r.get('commentary',''))}자)")
+                # 12-22 실측: 잠자기 직전 연결 끊김으로 코멘트만 "(코멘트 생성 실패: Connection error.)"
+                if str(r.get("commentary", "")).startswith("(코멘트 생성 실패"):
+                    retry_at = (today, now + _dt.timedelta(minutes=30))
+                    print("[curator] 코멘트 실패 → 30분 뒤 한 번 재시도")
+            elif retry_at and retry_at[0] == today and now >= retry_at[1]:
+                retry_at = None   # 재시도는 한 번만 — 그래도 실패하면 그대로 둔다
+                r = curator_daily_report()   # 같은 날짜 행을 덮어쓴다(INSERT OR REPLACE)
+                ok = not str(r.get("commentary", "")).startswith("(코멘트 생성 실패")
+                print(f"[curator] 재시도 {'성공' if ok else '또 실패'}: {today} ({len(r.get('commentary',''))}자)")
+            elif retry_at and retry_at[0] != today:
+                retry_at = None   # 날을 넘겼으면 버린다(다른 날 팩트로 덮어쓰지 않게)
         except Exception as e:
             print(f"[curator] 오류: {e}")
         _time.sleep(120)
