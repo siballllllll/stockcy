@@ -559,6 +559,14 @@ async def hot_stock_us(req: HotStockRequest, _credit: dict = Depends(consume_ai_
 
 # ── 국내 실시간 픽 (거래량+등락률+테마 종합) ─────────────────────────────────
 
+@router.get("/realtime-picks-kr/latest")
+async def realtime_picks_kr_latest(_user: dict = Depends(get_current_user)):
+    """가장 최근 국내 타점 포착 결과(평일 09:05 자동 또는 버튼) — 과금 없음."""
+    from db import load_ai_cache
+    import daily_picks as _dp
+    return await asyncio.to_thread(load_ai_cache, _dp.CACHE_KEY) or {}
+
+
 @router.post("/realtime-picks-kr")
 async def realtime_picks_kr(req: RealtimePicksRequest, _credit: dict = Depends(consume_ai_credit)):
     """테마·수급·기술 시그널 종합 AI 국내 픽 3종목 (SSE)."""
@@ -641,6 +649,8 @@ async def realtime_picks_kr(req: RealtimePicksRequest, _credit: dict = Depends(c
                 from db import save_realtime_picks
                 _n = await asyncio.to_thread(save_realtime_picks, result.get("picks") or [], "KR")
                 print(f"[KR-picks] 적재 {_n}건")
+                import daily_picks as _dp   # 최신 결과 캐시 — 다른 기기·새로고침에서도 보이게 [v3.235.0]
+                await asyncio.to_thread(_dp.save_latest, result, "manual")
             except Exception as _e:
                 print(f"[KR-picks] 적재 실패: {_e}")
             yield _sse({"status": "done", "result": result})

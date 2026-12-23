@@ -600,6 +600,29 @@ def start_actor_chain_scheduler():
     print("[actor chain] 행위자 연쇄 수급 수집·채점 스케줄러 시작 (장중 외 30분마다, 채점 18시~ 또는 다음 날 아침)")
 
 
+def _daily_picks_loop():
+    """AI 타점 포착(국내) 평일 09:05 자동 1회 — 버튼으로 이미 돌렸으면 건너뛴다(이중 과금 방지)."""
+    import daily_picks as _dp
+    from datetime import datetime
+    tried = ""
+    _time.sleep(90)
+    while True:
+        try:
+            now = datetime.now(); today = now.strftime("%Y-%m-%d")
+            if tried != today and _dp.due(now):
+                tried = today   # 실패해도 하루 한 번만 — 실패 연타로 과금이 새지 않게
+                _dp.run()
+        except Exception as e:
+            print(f"[daily picks] 실패: {e}")
+        _time.sleep(60)
+
+
+@app.on_event("startup")
+def start_daily_picks_scheduler():
+    _threading.Thread(target=_daily_picks_loop, daemon=True, name="daily-picks").start()
+    print("[daily picks] AI 타점 포착 자동 실행 스케줄러 시작 (평일 09:05, 놓치면 15:20 전 따라잡기)")
+
+
 @app.on_event("startup")
 def start_autopsy_scheduler():
     t = _threading.Thread(target=_autopsy_loop, daemon=True)

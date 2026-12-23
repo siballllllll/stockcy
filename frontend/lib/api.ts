@@ -134,6 +134,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+    realtimePicksKrLatest: ()                => req<any>("/api/ai/realtime-picks-kr/latest"),
     realtimePicksUs: (body: any = {})        => req("/api/ai/realtime-picks-us", {
       method: "POST",
       body: JSON.stringify(body),

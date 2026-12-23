@@ -182,8 +182,30 @@ export function PicksBoard() {
     return false;
   };
 
+  // 서버 최신본 (v3.235.0) — 평일 09:05 자동 실행분 또는 다른 기기에서 버튼으로 돌린 결과.
+  // 이 브라우저에 남은 것보다 새로우면 바꿔 띄운다. 국내만(미국은 아직 자동 실행 없음).
+  const loadFromServer = async (mkt: string) => {
+    if (mkt !== "KR") return;
+    try {
+      const r = await api.ai.realtimePicksKrLatest();
+      if (!r?.picks?.length || !r.generated_at) return;
+      const serverTs = new Date(String(r.generated_at).replace(" ", "T"));
+      const localTs  = localStorage.getItem(picksTsKey(mkt));
+      if (localTs && new Date(localTs) >= serverTs) return;
+      if (prevMarket.current !== mkt) return;   // 그새 시장을 바꿨으면 버린다
+      setData(r);
+      setSelectedPick(r.picks[0] ?? null);
+      setLastUpdated(serverTs);
+      setReady("picks", true);
+      try {
+        localStorage.setItem(picksKey(mkt), JSON.stringify(r));
+        localStorage.setItem(picksTsKey(mkt), serverTs.toISOString());
+      } catch {}
+    } catch {}
+  };
+
   // 마운트 시 캐시 로드
-  useEffect(() => { loadFromStorage(market); }, []);
+  useEffect(() => { loadFromStorage(market); loadFromServer(market); }, []);
 
   // 시장 전환 시 해당 시장 캐시 로드
   useEffect(() => {
@@ -193,6 +215,7 @@ export function PicksBoard() {
       setLoading(false);
       setReady("picks", false);
       loadFromStorage(market);
+      loadFromServer(market);
     }
     return () => { unmountedRef.current = true; };
   }, [market]);
