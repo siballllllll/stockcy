@@ -1569,9 +1569,21 @@ def _scout_market_issues(recent_titles: list) -> list:
         '"impact_rank": 1, "status": "신규/새국면/지속", "carry_of": "원제목(신규면 빈값)", '
         '"new_catalyst": "오늘 확인된 촉매·업데이트 한 줄"}]}'
     )
-    response = _call_llm(prompt, use_search=True, temperature=0.5,
-                            timeout_sec=70, max_output_tokens=2500, thinking=False)
-    res = _parse_json_response(response)
+    # 12-23 실측: 2500토큰 상한에서 한국어 응답이 2,027자로 잘려 JSON 파손 → 하루치가 레거시로 떨어졌다.
+    # 상한을 넉넉히 두고, 그래도 깨지면 '짧게·JSON만'으로 한 번 더(스카우트는 싼 호출).
+    res = None
+    for attempt in range(2):
+        p = prompt if attempt == 0 else (
+            prompt + "\n\n⚠️ 직전 응답이 잘리거나 JSON이 아니어서 폐기됐습니다. 각 필드를 한 문장 이내로 짧게, '{'로 시작하는 JSON만 출력하세요.")
+        response = _call_llm(p, use_search=True, temperature=0.5,
+                             timeout_sec=70, max_output_tokens=6000, thinking=False)
+        try:
+            res = _parse_json_response(response)
+        except Exception as pe:
+            res = None
+            print(f"[scenario scout] {attempt + 1}차 파싱 실패: {pe}")
+        if isinstance(res, dict) and res.get("candidates"):
+            break
     cands = res.get("candidates") if isinstance(res, dict) else None
     if not isinstance(cands, list) or not cands:
         raise ValueError("스카우트 결과 비어있음")

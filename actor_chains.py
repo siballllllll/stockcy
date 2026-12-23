@@ -162,8 +162,9 @@ def collect_market_daily() -> int:
         for mk in ("KOSPI", "KOSDAQ"):
             j = requests.get(f"https://m.stock.naver.com/api/index/{mk}/trend", headers=_UA, timeout=8).json()
             bd = str(j.get("bizdate") or "")
-            if len(bd) != 8:
-                continue
+            vals = [_to_num(j.get(k)) for k in ("foreignValue", "institutionalValue", "personalValue")]
+            if len(bd) != 8 or not any(vals):
+                continue   # 장 시작 전 0으로 비어 있는 값은 확정값으로 덮어쓰지 않는다
             cur.execute("INSERT OR REPLACE INTO market_investor_daily VALUES (?,?,?,?,?,?)",
                         (f"{bd[:4]}-{bd[4:6]}-{bd[6:]}", mk, _to_num(j.get("foreignValue")),
                          _to_num(j.get("institutionalValue")), _to_num(j.get("personalValue")),

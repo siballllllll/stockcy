@@ -581,9 +581,12 @@ def _actor_chain_loop():
     while True:
         try:
             now = datetime.now(); today = now.strftime("%Y-%m-%d")
-            if now.weekday() < 5 and (now.hour, now.minute) >= (15, 40):
+            # 장중(평일 09:00~15:40)만 피한다 — 장 전 새벽에도 네이버는 전날 확정값을 준다.
+            # 12-22처럼 마감 직후 잠들어도 다음 날 아침에 따라잡는다(v3.234.1).
+            in_session = now.weekday() < 5 and (9, 0) <= (now.hour, now.minute) < (15, 40)
+            if not in_session:
                 _ac.collect_market_daily()
-                if now.hour >= 18 and graded != today:
+                if (now.hour >= 18 or now.hour < 9) and graded != today:   # 저녁에 못 했으면 아침에
                     graded = today
                     print(f"[actor chain] 채점 {_ac.grade()}")
         except Exception as e:
@@ -594,7 +597,7 @@ def _actor_chain_loop():
 @app.on_event("startup")
 def start_actor_chain_scheduler():
     _threading.Thread(target=_actor_chain_loop, daemon=True, name="actor-chains").start()
-    print("[actor chain] 행위자 연쇄 수급 수집·채점 스케줄러 시작 (평일 15:40~, 채점 18시~)")
+    print("[actor chain] 행위자 연쇄 수급 수집·채점 스케줄러 시작 (장중 외 30분마다, 채점 18시~ 또는 다음 날 아침)")
 
 
 @app.on_event("startup")
