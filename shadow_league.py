@@ -136,8 +136,17 @@ SHADOW_RULEPAIR = {
     "SHADOW_C4": {"base": "SHADOW_C", "judgment_brake": True},
 }
 
+# ── 학습형 트레이더 (v3.236.0) — 기간이 아니라 기준과 판단으로 판다 ─────────────────
+# SHADOW_T = A와 **매수가 완전히 같고**, 매도만 기간 청산 대신 trader_exits가 매일 고르는
+# 규칙(손절·본전 보호·추적 익절·익절·20일선 이탈 중 국면별 최적)을 따른다. 기간 청산은 없다.
+# [왜] 사용자 요청(12-28): "기간에 얽매이지 말고 실제 트레이드처럼 기준과 판단으로 팔고,
+#      승률 좋았던 걸 기준으로 계속 학습하라." A − T = 매도 방식의 효과(VERIFY.md V38).
+# ⚠️ 이 owner는 위 '청산 규칙 통일 원칙'의 의도적 예외다 — G/H처럼 청산 자체가 측정 대상.
+SHADOW_TRADER = {"SHADOW_T": {"base": "SHADOW_A"}}
+TRADER_STOP_BLOCK = -5.0      # T가 이 이하로 판 종목은 EXIT_DAYS 동안 재진입 금지(손절 직후 되사기 방지)
+
 SHADOWS = ("SHADOW_A", "SHADOW_B", "SHADOW_C", "SHADOW_D", "SHADOW_E", "SHADOW_F",
-           "SHADOW_G", "SHADOW_H") + tuple(SHADOW_ADDON) + tuple(SHADOW_RULEPAIR)
+           "SHADOW_G", "SHADOW_H") + tuple(SHADOW_ADDON) + tuple(SHADOW_RULEPAIR) + tuple(SHADOW_TRADER)
 
 # ── 시장 '관망' 브레이크 (v3.221.0) ──────────────────────────────────────────
 # 그날 시장 판단이 '관망'이면 신규 매수를 쉰다. 단 **재료(시나리오 등장) + 저점·무릎 자리
@@ -225,7 +234,7 @@ def _set_cash(cur, owner: str, amount: float):
 
 def _holdings(cur, owner: str) -> list:
     cur.execute("SELECT ticker, name, quantity, buy_price, updated_time, buy_reason, "
-                "add_count, first_buy_price, add_log FROM portfolio WHERE UPPER(owner)=?",
+                "add_count, first_buy_price, add_log, peak_price FROM portfolio WHERE UPPER(owner)=?",
                 (owner.upper(),))
     return [dict(r) for r in cur.fetchall()]
 
@@ -298,7 +307,8 @@ def _blocked_reentry(cur, owner: str) -> dict:
             pct = float(r["profit_pct"] or 0)
         except (TypeError, ValueError):
             pct = 0.0
-        if sold_on == today or pct <= EXIT_DISASTER:
+        stopped = owner.upper() in SHADOW_TRADER and pct <= TRADER_STOP_BLOCK
+        if sold_on == today or pct <= EXIT_DISASTER or stopped:
             # 차단 사유와 함께, 그때 어떤 근거로 들어갔었는지(buy_reason)를 남긴다.
             # G/H는 '그때와 다른 새 재료'면 재진입을 허용하므로 비교 대상이 필요하다.
             blocked[tk] = str(r["buy_reason"] or "")
@@ -451,8 +461,10 @@ def _wants_buy(owner: str, ind: dict, tk: str = "", ctx: dict = None,
     # 두 owner의 차이가 '추매 효과'가 아니게 된다.
     if owner in SHADOW_ADDON:
         owner = SHADOW_ADDON[owner]["base"]
+    if owner in SHADOW_TRADER:          # T도 매수는 원본(A)과 같아야 차이가 '매도'만 남는다
+        owner = SHADOW_TRADER[owner]["base"]
 
-    bb = ind.get("bb_pctb"); m5 = ind.get("mom_5"); vr = ind.get("vol_ratio")
+    bb =ind.get("bb_pctb"); m5 = ind.get("mom_5"); vr = ind.get("vol_ratio")
     rsi = ind.get("rsi"); ml7 = ind.get("ml_d7"); ma20d = ind.get("ma20_dist")
     if owner == "SHADOW_A":
         # 순수 눌림목 — 실측 승률 62~71% 구간의 기계적 재현
@@ -623,7 +635,31 @@ def run_shadow_cycle(candidates: list, kr_open: bool, us_open: bool, force: bool
                 except Exception:
                     pass
                 reason = None
-                if net <= EXIT_DISASTER:
+                if owner in SHADOW_TRADER:
+                    # 학습형 — 기간은 보지 않는다. 오늘 국면의 학습 규칙 + 산 뒤 최고가로 판단.
+                    try:
+                        import trader_exits as _tx
+                        if "trader_rule" not in ctx:
+                            ctx["trader_rule"] = _tx.rule_for_today(cur)
+                        _g, _rk, _rule = ctx["trader_rule"]
+                        bp = float(h["buy_price"])
+                        peak = max(float(h.get("peak_price") or bp), bp)
+                        _now = datetime.now()
+                        near_close = market == "국내" and (_now.hour, _now.minute) >= (15, 0)
+                        _ma = _tx.ma20_of(tk) if (near_close and _rule.get("ma20") is not None) else None
+                        reason = _tx.exit_reason(_rk, _rule, _g, bp, px, peak, ma20=_ma,
+                                                 near_close=near_close)
+                        if not reason and px > peak:
+                            cur.execute("UPDATE portfolio SET peak_price=? WHERE UPPER(owner)=? AND ticker=?",
+                                        (float(px), owner.upper(), tk))
+                            conn.commit()
+                        elif reason:
+                            reason += f" · {held_days}일 보유"
+                    except Exception as e:
+                        logger.error(f"[shadow] T 매도 판정 실패 {tk}: {e}")
+                        if net <= EXIT_DISASTER:
+                            reason = f"재난 손절 {net:+.2f}% (판정 오류 중 안전장치)"
+                elif net <= EXIT_DISASTER:
                     reason = f"재난 손절 {net:+.2f}% (상폐급 폭락 차단)"
                 elif held_days >= _exit_days(owner):
                     reason = (f"기간만료 청산 {held_days}일/{_exit_days(owner)}일 ({net:+.2f}%) "
@@ -1116,7 +1152,15 @@ def shadow_detail(owner: str, limit: int = 30) -> dict:
                 h["eval_pct"] = round((px - float(h["buy_price"])) / float(h["buy_price"]) * 100 - _fee(market), 2)
         except Exception:
             pass
-    return {"owner": owner, "holdings": holdings, "trades": trades, "totals": totals, "trades_limit": int(limit)}
+    out = {"owner": owner, "holdings": holdings, "trades": trades, "totals": totals, "trades_limit": int(limit)}
+    if owner in SHADOW_TRADER:
+        # 학습형 — 지금 어떤 매도 규칙을 쓰는지, 그 규칙이 왜 뽑혔는지(되감기 채점표)
+        try:
+            import trader_exits as _tx
+            out["trader"] = _tx.status()
+        except Exception as e:
+            logger.error(f"[shadow] T 학습 상태 조회 실패: {e}")
+    return out
 
 
 def shadow_league_status() -> dict:
@@ -1134,7 +1178,8 @@ def shadow_league_status() -> dict:
              "SHADOW_D2": "섀도우 D2 (수급 + 근거유지 추매) ⭐검증중",
              "SHADOW_C2": "섀도우 C2 (이슈×구간 · 반복 등장 제외) ⭐검증중",
              "SHADOW_C3": "섀도우 C3 (구간만 · 시나리오 면제) ⭐검증중",
-             "SHADOW_C4": "섀도우 C4 (이슈×구간 · 시장판단 '관망'일 휴식) ⭐검증중"}
+             "SHADOW_C4": "섀도우 C4 (이슈×구간 · 시장판단 '관망'일 휴식) ⭐검증중",
+             "SHADOW_T": "섀도우 T (학습형 트레이더 · A 매수 · 매도 규칙 매일 학습) ⭐검증중"}
     try:
         for owner in ("AI_AGENT",) + SHADOWS:
             cur.execute(

@@ -973,6 +973,57 @@ function ShadowDetail({ owner }: { owner: string }) {
         </div>
       </div>
 
+      {/* [v3.236.0] 섀도우 T — 지금 쓰는 매도 규칙과 그 근거(매일 장 마감 뒤 되감기 채점) */}
+      {data.trader && (() => {
+        const tr = data.trader;
+        const pol = tr.policy || {};
+        const tbl = tr.table || {};
+        const lab = tr.labels || {};
+        const keys = Object.keys(tbl).sort((a, b) => (a === "BENCH" ? 1 : b === "BENCH" ? -1 : (tbl[b]?.win ?? 0) - (tbl[a]?.win ?? 0)));
+        const chosen = new Set([pol["평상"]?.rule_key, pol["하락장"]?.rule_key]);
+        return (
+          <div style={{ ...cardSt, borderLeft: "3px solid #a78bfa" }}>
+            <div style={{ fontWeight: 800, fontSize: "0.9rem", marginBottom: "6px" }}>🎓 지금 쓰는 매도 규칙 — 기간이 아니라 기준으로 판다</div>
+            <div style={{ fontSize: "0.78rem", lineHeight: 1.6 }}>
+              {(["평상", "하락장"] as const).map(g => (
+                <div key={g}>
+                  <span style={{ fontWeight: 700, color: tr.today_regime === g ? "var(--color-text)" : "var(--color-muted)" }}>
+                    {tr.today_regime === g ? "▶ " : ""}[{g}]
+                  </span>{" "}
+                  {pol[g]?.label ?? "학습 전"}
+                  {pol[g] && <span style={{ color: "var(--color-muted)" }}> · 되감기 승률 {pol[g].win}% · 평균 {pol[g].avg > 0 ? "+" : ""}{pol[g].avg}%</span>}
+                </div>
+              ))}
+              <div style={{ color: "var(--color-subtle)", fontSize: "0.7rem", marginTop: "2px" }}>
+                오늘 국면: {tr.today_regime} (KOSPI 전일 종가가 20일선 아래면 하락장) · 학습 {String(pol["전체"]?.learned_at ?? "").slice(5, 16)}
+              </div>
+            </div>
+            {keys.length > 0 && (
+              <details style={{ marginTop: "6px" }}>
+                <summary style={{ fontSize: "0.74rem", color: "var(--color-muted)", cursor: "pointer" }}>후보 규칙 채점표 (최근 섀도우 매수 자리 되감기 · 전체 국면)</summary>
+                <table className="stockcy-table" style={{ fontSize: "0.74rem", marginTop: "4px" }}>
+                  <thead><tr><th>규칙</th><th>건수</th><th>승률</th><th>평균</th><th>평균 보유</th></tr></thead>
+                  <tbody>
+                    {keys.map(k => (
+                      <tr key={k} style={{ fontWeight: chosen.has(k) ? 800 : 400, color: k === "BENCH" ? "var(--color-muted)" : undefined }}>
+                        <td>{chosen.has(k) ? "✔ " : ""}{lab[k] ?? k}</td>
+                        <td>{tbl[k]?.n}</td>
+                        <td>{tbl[k]?.win}%</td>
+                        <td style={{ color: (tbl[k]?.avg ?? 0) >= 0 ? cUp : cDn }}>{(tbl[k]?.avg ?? 0) > 0 ? "+" : ""}{tbl[k]?.avg}%</td>
+                        <td>{tbl[k]?.hold}거래일</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div style={{ fontSize: "0.68rem", color: "var(--color-subtle)", marginTop: "3px" }}>
+                  고르는 기준: 평균이 기간 청산보다 나쁘지 않은 규칙 중 승률 최고 (승률만 보면 가끔 크게 잃는 규칙이 뽑힘)
+                </div>
+              </details>
+            )}
+          </div>
+        );
+      })()}
+
       {/* 보유 종목 표 */}
       <div>
         <div style={{ fontWeight: 800, fontSize: "0.9rem", marginBottom: "6px" }}>📦 보유 종목</div>
@@ -1112,6 +1163,8 @@ const OWNER_LABEL: Record<string, string> = {
   SHADOW_C3: "🚫 섀도우 C3 — 구간만 (시나리오 면제)",
   // [v3.208.0] C와 같고, 그날 시장 판단이 '관망'인 시장에서만 신규 매수를 쉰다.
   SHADOW_C4: "🧭 섀도우 C4 — 이슈×구간 · 시장판단 '관망'일 휴식",
+  // [v3.236.0] A와 같이 사고, 기간이 아니라 매일 학습한 규칙으로 판다.
+  SHADOW_T: "🎓 섀도우 T — 학습형 트레이더 (A 매수 · 매도 규칙 학습)",
 };
 
 // ── 성과·기록 페이지 (v3.183.0 — 탭 구조) ──────────────────────────────────

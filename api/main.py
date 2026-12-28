@@ -612,6 +612,35 @@ def start_actor_chain_scheduler():
     print("[actor chain] 행위자 연쇄 수급 수집·채점 스케줄러 시작 (장중 외 30분마다, 채점 18시~ 또는 다음 날 아침)")
 
 
+def _trader_exits_loop():
+    """섀도우 T 매도 규칙 학습 — 장 마감 뒤(15:45~) 하루 한 번 되감아 국면별 규칙을 다시 고른다.
+    오늘 학습이 없으면(잠자기·재시작) 장중이 아닐 때 언제든 따라잡는다. 과금 0, 2~3분."""
+    import trader_exits as _tx
+    from datetime import datetime, timedelta
+    _time.sleep(300)
+    while True:
+        try:
+            now = datetime.now()
+            in_session = now.weekday() < 5 and (9, 0) <= (now.hour, now.minute) < (15, 45)
+            if not in_session:
+                # 가장 최근 '장 마감 뒤' 시각보다 학습이 오래됐으면 다시 한다.
+                close = now.replace(hour=15, minute=45, second=0, microsecond=0)
+                if now < close:
+                    close -= timedelta(days=1)
+                last = (_tx.current_policy().get("전체") or {}).get("learned_at", "")
+                if last < close.strftime("%Y-%m-%d %H:%M:%S"):
+                    print(f"[trader exits] 학습 {_tx.learn()}")
+        except Exception as e:
+            print(f"[trader exits] 실패: {e}")
+        _time.sleep(1800)
+
+
+@app.on_event("startup")
+def start_trader_exits_scheduler():
+    _threading.Thread(target=_trader_exits_loop, daemon=True, name="trader-exits").start()
+    print("[trader exits] 섀도우 T 매도 규칙 학습 스케줄러 시작 (장 마감 뒤 하루 1회)")
+
+
 def _daily_picks_loop():
     """AI 타점 포착(국내) 평일 09:05 자동 1회 — 버튼으로 이미 돌렸으면 건너뛴다(이중 과금 방지)."""
     import daily_picks as _dp

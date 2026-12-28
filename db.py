@@ -602,6 +602,8 @@ def init_local_db():
         "ALTER TABLE portfolio ADD COLUMN add_count INTEGER DEFAULT 0",
         "ALTER TABLE portfolio ADD COLUMN first_buy_price REAL",
         "ALTER TABLE portfolio ADD COLUMN add_log TEXT",
+        # [v3.236.0] 섀도우 T(학습형 트레이더) 추적 익절용 — 산 뒤 본 최고가.
+        "ALTER TABLE portfolio ADD COLUMN peak_price REAL",
         "ALTER TABLE trade_history ADD COLUMN add_count INTEGER DEFAULT 0",
         "ALTER TABLE trade_history ADD COLUMN first_buy_price REAL",
         "ALTER TABLE trade_history ADD COLUMN add_log TEXT",
