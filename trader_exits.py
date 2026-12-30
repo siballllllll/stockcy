@@ -73,14 +73,25 @@ def _daily(tk: str):
     """종목 일봉 — 하루 한 번만 받는다(학습 범위 전체를 한 번에). 종목마다 시작일을 달리 받으면
     같은 종목을 매수 건수만큼 다시 받아 학습이 7분 넘게 걸렸다."""
     key = (tk, datetime.now().strftime("%Y-%m-%d"))
-    if key not in _OHLC:
-        start = (datetime.now() - timedelta(days=LOOKBACK_DAYS + 60)).strftime("%Y-%m-%d")
+    if key in _OHLC:
+        return _OHLC[key]
+    start = (datetime.now() - timedelta(days=LOOKBACK_DAYS + 60)).strftime("%Y-%m-%d")
+    import time as _t
+    for attempt in range(2):
         try:
             import FinanceDataReader as fdr
-            _OHLC[key] = fdr.DataReader(tk, start)
-        except Exception:
-            _OHLC[key] = None
-    return _OHLC[key]
+            df = fdr.DataReader(tk, start)
+            if df is not None and not df.empty:
+                _OHLC[key] = df          # 성공만 캐시한다 — 실패를 캐시하면 그날 내내 빈손(v3.236.1)
+                return df
+            _FETCH_ERR[tk] = "빈 응답"
+        except Exception as e:
+            _FETCH_ERR[tk] = f"{type(e).__name__}: {str(e)[:120]}"
+        _t.sleep(1.0 + attempt)
+    return None
+
+
+_FETCH_ERR = {}   # 종목별 마지막 시세 실패 사유 — 학습 결과에 표본 몇 개를 실어 원인을 보이게 한다
 
 
 def regime_on(date_str: str) -> str:
@@ -183,10 +194,15 @@ def learn(notify: bool = True) -> dict:
         _ensure(cur)
         since = (datetime.now() - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
         res = {g: {k: [] for k in list(RULES) + ["BENCH"]} for g in ("전체", "평상", "하락장")}
-        used = skipped = 0
-        for e in _entries(cur, since):
+        used = skipped = no_data = 0
+        _FETCH_ERR.clear()
+        entries = _entries(cur, since)
+        for e in entries:
             bars = _bars_after(e["ticker"], e["date"])
-            if not bars or len(bars) < 3 or e["bp"] <= 0:
+            if bars is None:
+                no_data += 1
+                continue
+            if len(bars) < 3 or e["bp"] <= 0:
                 continue
             if abs(bars[0][1] / e["bp"] - 1) > 0.15:     # 코드 오류·액면분할 등 데이터 불일치
                 skipped += 1
@@ -198,6 +214,13 @@ def learn(notify: bool = True) -> dict:
                 if out:
                     res["전체"][k].append(out); res[g][k].append(out)
         tables = {g: {k: _stat(v) for k, v in rs.items()} for g, rs in res.items()}
+        diag = {"entries": len(entries), "used": used, "skipped": skipped, "no_data": no_data,
+                "errors": dict(list(_FETCH_ERR.items())[:3])}
+        # [v3.236.1] 시세를 못 받아 표본이 비면 **기존 규칙을 유지**한다. 12-29엔 0건, 12-30엔 17건으로
+        # 학습해 '20일선 이탈만'(평소 승률 27%짜리)이 뽑혔다 — 데이터 실패가 규칙 교체로 번지면 안 된다.
+        if used < MIN_N:
+            logger.error(f"[trader exits] 표본 부족 — 기존 규칙 유지 {diag}")
+            return {"kept": True, **diag}
         prev = current_policy(cur)
         picks = {}
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -215,7 +238,7 @@ def learn(notify: bool = True) -> dict:
                    if prev.get(g, {}).get("rule_key") != picks[g]}
         if notify and changed:
             _notify(changed, tables)
-        return {"used": used, "skipped": skipped, "picks": picks, "changed": changed}
+        return {**diag, "picks": picks, "changed": changed}
     finally:
         conn.close()
 
@@ -289,9 +312,10 @@ def _notify(changed: dict, tables: dict):
         for g, (old, new) in changed.items():
             t = tables[g] if tables[g]["BENCH"].get("n", 0) >= MIN_N else tables["전체"]
             s = t.get(new, {}); b = t.get("BENCH", {})
+            _f = lambda v: "—" if v is None else f"{v:+.2f}"
             lines.append(f"\n[{g}] {RULES.get(old, {}).get('label', old or '없음')}\n→ {RULES[new]['label']}"
-                         f"\n  되감기 {s.get('n')}건 승률 {s.get('win')}% 평균 {s.get('avg'):+.2f}%"
-                         f" (기간 청산 {b.get('win')}% / {b.get('avg'):+.2f}%)")
+                         f"\n  되감기 {s.get('n')}건 승률 {s.get('win')}% 평균 {_f(s.get('avg'))}%"
+                         f" (기간 청산 {b.get('win')}% / {_f(b.get('avg'))}%)")
         lines.append("\n※ 가상매매. 섀도우들이 산 자리를 매일 되감아 다시 고릅니다.")
         send_message("\n".join(lines))
     except Exception as e:
