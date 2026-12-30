@@ -983,7 +983,28 @@ function ShadowDetail({ owner }: { owner: string }) {
         const chosen = new Set([pol["평상"]?.rule_key, pol["하락장"]?.rule_key]);
         return (
           <div style={{ ...cardSt, borderLeft: "3px solid #a78bfa" }}>
-            <div style={{ fontWeight: 800, fontSize: "0.9rem", marginBottom: "6px" }}>🎓 지금 쓰는 매도 규칙 — 기간이 아니라 기준으로 판다</div>
+            <div style={{ fontWeight: 800, fontSize: "0.9rem", marginBottom: "6px" }}>🎓 지금 따르는 전략 — 먹히는 전략으로 사고, 그 전략에 맞게 학습한 규칙으로 판다</div>
+            {(tr.strategies ?? []).length > 0 && (
+              <table className="stockcy-table" style={{ fontSize: "0.74rem", marginBottom: "8px" }}>
+                <thead><tr><th>전략 (오늘 국면 기준)</th><th>매도 규칙</th><th>건수</th><th>승률</th><th>평균</th><th>기간 청산이었다면</th></tr></thead>
+                <tbody>
+                  {tr.strategies.map((s: any) => (
+                    <tr key={s.strategy} style={{ fontWeight: s.active ? 800 : 400, color: s.active ? undefined : "var(--color-muted)" }}>
+                      <td>{s.active ? "✔ " : "· "}{s.label}</td>
+                      <td>{s.rule_label}</td>
+                      <td>{s.n}</td>
+                      <td>{s.win}%</td>
+                      <td style={{ color: (s.avg ?? 0) >= 0 ? cUp : cDn }}>{(s.avg ?? 0) > 0 ? "+" : ""}{s.avg}%</td>
+                      <td>{s.bench_win}% / {(s.bench_avg ?? 0) > 0 ? "+" : ""}{s.bench_avg}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div style={{ fontSize: "0.68rem", color: "var(--color-subtle)", marginBottom: "6px" }}>
+              ✔ = 지금 따르는 전략 (고른 매도 규칙으로 표본 20건+ · 승률 45%+ · 평균 플러스). 없으면 T는 새로 사지 않고 쉰다.
+            </div>
+            <div style={{ fontWeight: 700, fontSize: "0.8rem", marginBottom: "4px" }}>공통 매도 규칙 (전략 기록이 없을 때)</div>
             <div style={{ fontSize: "0.78rem", lineHeight: 1.6 }}>
               {(["평상", "하락장"] as const).map(g => (
                 <div key={g}>
@@ -1164,7 +1185,7 @@ const OWNER_LABEL: Record<string, string> = {
   // [v3.208.0] C와 같고, 그날 시장 판단이 '관망'인 시장에서만 신규 매수를 쉰다.
   SHADOW_C4: "🧭 섀도우 C4 — 이슈×구간 · 시장판단 '관망'일 휴식",
   // [v3.236.0] A와 같이 사고, 기간이 아니라 매일 학습한 규칙으로 판다.
-  SHADOW_T: "🎓 섀도우 T — 학습형 트레이더 (A 매수 · 매도 규칙 학습)",
+  SHADOW_T: "🎓 섀도우 T — 학습형 트레이더 (전략·매도 규칙 매일 학습)",
 };
 
 // ── 성과·기록 페이지 (v3.183.0 — 탭 구조) ──────────────────────────────────

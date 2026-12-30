@@ -136,21 +136,41 @@ def simulate(bars: list, bp: float, rule: dict):
     return bars[-1][4] / bp * 100 - 100 - FEE, len(bars), "미결", False
 
 
+# 섀도우 owner → 매수 전략 키. 짝 전략은 매수 규칙이 원본과 같으므로 원본으로 묶는다.
+# E(랜덤)는 '운이냐 실력이냐'의 눈금자라 T의 매수 후보가 될 수 없다(매도 규칙 학습 표본으로만 쓴다).
+STRAT_OF = {"SHADOW_A": "SHADOW_A", "SHADOW_A2": "SHADOW_A", "SHADOW_B": "SHADOW_B",
+            "SHADOW_C": "SHADOW_C", "SHADOW_C4": "SHADOW_C", "SHADOW_C2": "SHADOW_C2",
+            "SHADOW_C3": "SHADOW_C3", "SHADOW_D": "SHADOW_D", "SHADOW_D2": "SHADOW_D",
+            "SHADOW_F": "SHADOW_F", "SHADOW_F2": "SHADOW_F", "SHADOW_G": "SHADOW_G", "SHADOW_H": "SHADOW_G"}
+STRAT_LABEL = {"SHADOW_A": "A 순수 눌림목", "SHADOW_B": "B ML 순종", "SHADOW_C": "C 이슈×구간",
+               "SHADOW_C2": "C2 이슈×구간(반복 제외)", "SHADOW_C3": "C3 구간만", "SHADOW_D": "D 수급 추종",
+               "SHADOW_F": "F 모멘텀 추격", "SHADOW_G": "G/H 촉매 모멘텀"}
+STRAT_MIN_N = 20      # 전략 활성에 필요한 최소 표본
+STRAT_MIN_WIN = 45.0  # 활성 조건 — 고른 매도 규칙으로 승률 45%+ 이고 평균 플러스
+
+
 def _entries(cur, since: str) -> list:
-    """섀도우들이 실제로 산 자리 (국내·첫 진입만, 같은 날 같은 종목은 한 번)."""
-    seen, out = set(), []
-    q = [("""SELECT ticker, buy_price, buy_date AS d FROM trade_history
+    """섀도우들이 실제로 산 자리 (국내·첫 진입만). 같은 날 같은 종목은 한 번만 세고,
+    그 자리를 산 전략들(strats)을 함께 단다 — 전략별 채점용. T 자신의 매수는 전략에 넣지 않는다."""
+    idx, out = {}, []
+    q = [("""SELECT owner, ticker, buy_price, buy_date AS d FROM trade_history
              WHERE owner LIKE 'SHADOW%' AND COALESCE(add_count,0)=0 AND buy_date >= ?""", (since,)),
-         ("""SELECT ticker, COALESCE(first_buy_price, buy_price) AS buy_price, updated_time AS d FROM portfolio
+         ("""SELECT owner, ticker, COALESCE(first_buy_price, buy_price) AS buy_price, updated_time AS d FROM portfolio
              WHERE owner LIKE 'SHADOW%' AND updated_time >= ?""", (since,))]
     for sql, args in q:
         cur.execute(sql, args)
         for r in cur.fetchall():
             tk = str(r["ticker"]); d = str(r["d"] or "")[:10]
-            if not tk.isdigit() or not d or (tk, d) in seen:
+            if not tk.isdigit() or not d:
                 continue
-            seen.add((tk, d))
-            out.append({"ticker": tk, "bp": float(r["buy_price"] or 0), "date": d})
+            e = idx.get((tk, d))
+            if e is None:
+                e = {"ticker": tk, "bp": float(r["buy_price"] or 0), "date": d, "strats": set()}
+                idx[(tk, d)] = e
+                out.append(e)
+            st = STRAT_OF.get(str(r["owner"]).upper())
+            if st:
+                e["strats"].add(st)
     return out
 
 
@@ -194,6 +214,7 @@ def learn(notify: bool = True) -> dict:
         _ensure(cur)
         since = (datetime.now() - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
         res = {g: {k: [] for k in list(RULES) + ["BENCH"]} for g in ("전체", "평상", "하락장")}
+        sres = {}   # 전략 → 국면 → 규칙 → [결과]
         used = skipped = no_data = 0
         _FETCH_ERR.clear()
         entries = _entries(cur, since)
@@ -213,6 +234,10 @@ def learn(notify: bool = True) -> dict:
                 out = simulate(bars, e["bp"], rule)
                 if out:
                     res["전체"][k].append(out); res[g][k].append(out)
+                    for st in e["strats"]:
+                        sg = sres.setdefault(st, {gg: {kk: [] for kk in list(RULES) + ["BENCH"]}
+                                                  for gg in ("전체", "평상", "하락장")})
+                        sg["전체"][k].append(out); sg[g][k].append(out)
         tables = {g: {k: _stat(v) for k, v in rs.items()} for g, rs in res.items()}
         diag = {"entries": len(entries), "used": used, "skipped": skipped, "no_data": no_data,
                 "errors": dict(list(_FETCH_ERR.items())[:3])}
@@ -222,6 +247,8 @@ def learn(notify: bool = True) -> dict:
             logger.error(f"[trader exits] 표본 부족 — 기존 규칙 유지 {diag}")
             return {"kept": True, **diag}
         prev = current_policy(cur)
+        prev_strats = {"active": sorted({st for g in ("평상", "하락장")
+                                         for st in active_strategies(g, cur)})}
         picks = {}
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         for g in ("평상", "하락장", "전체"):
@@ -233,14 +260,113 @@ def learn(notify: bool = True) -> dict:
                            bench_win, bench_avg, table_json) VALUES (?,?,?,?,?,?,?,?,?)""",
                         (now, g, k, s.get("n"), s.get("win"), s.get("avg"), b.get("win"), b.get("avg"),
                          json.dumps(t, ensure_ascii=False)))
+        strat = _save_strategies(cur, now, sres)
         conn.commit()
         changed = {g: (prev.get(g, {}).get("rule_key"), picks[g]) for g in ("평상", "하락장")
                    if prev.get(g, {}).get("rule_key") != picks[g]}
         if notify and changed:
             _notify(changed, tables)
-        return {**diag, "picks": picks, "changed": changed}
+        prev_active = set(prev_strats.get("active", []))
+        new_active = set(strat.get("active", []))
+        if notify and prev_active != new_active:
+            _notify_strats(prev_active, new_active, strat)
+        return {**diag, "picks": picks, "changed": changed, "strategies": strat}
     finally:
         conn.close()
+
+
+def _ensure_strat(cur):
+    cur.execute("""CREATE TABLE IF NOT EXISTS trader_strategy_policy (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, learned_at TEXT, strategy TEXT, regime TEXT,
+        rule_key TEXT, n INTEGER, win REAL, avg REAL, bench_win REAL, bench_avg REAL,
+        active INTEGER, table_json TEXT)""")
+
+
+def _save_strategies(cur, now: str, sres: dict) -> dict:
+    """전략마다 국면별로 매도 규칙을 고르고, 그 조합이 '지금 먹히는가'(활성)를 판정해 저장한다.
+    국면 표본이 MIN_N 미만이면 그 전략의 전체 기준 선택을 쓴다."""
+    _ensure_strat(cur)
+    summary = {"active": [], "rows": {}}
+    for st, groups in sres.items():
+        tables = {g: {k: _stat(v) for k, v in rs.items()} for g, rs in groups.items()}
+        for g in ("평상", "하락장", "전체"):
+            t = tables[g] if tables[g]["BENCH"].get("n", 0) >= MIN_N else tables["전체"]
+            k = _pick(t)
+            s = t.get(k, {}); b = t.get("BENCH", {})
+            act = int((s.get("n") or 0) >= STRAT_MIN_N and (s.get("avg") or 0) > 0
+                      and (s.get("win") or 0) >= STRAT_MIN_WIN)
+            cur.execute("""INSERT INTO trader_strategy_policy (learned_at, strategy, regime, rule_key, n, win,
+                           avg, bench_win, bench_avg, active, table_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        (now, st, g, k, s.get("n"), s.get("win"), s.get("avg"), b.get("win"), b.get("avg"),
+                         act, json.dumps(t, ensure_ascii=False)))
+            summary["rows"].setdefault(st, {})[g] = {"rule": k, "n": s.get("n"), "win": s.get("win"),
+                                                     "avg": s.get("avg"), "active": act}
+            if act and g in ("평상", "하락장") and st not in summary["active"]:
+                summary["active"].append(st)
+    return summary
+
+
+def strategy_policy(cur=None) -> dict:
+    """최신 학습분의 전략별 정책 → {전략: {국면: row}}"""
+    own = cur is None
+    if own:
+        conn = _conn(); cur = conn.cursor()
+    try:
+        _ensure_strat(cur)
+        cur.execute("SELECT MAX(learned_at) AS m FROM trader_strategy_policy")
+        r = cur.fetchone()
+        if not r or not r["m"]:
+            return {}
+        cur.execute("""SELECT strategy, regime, rule_key, n, win, avg, bench_win, bench_avg, active, learned_at
+                       FROM trader_strategy_policy WHERE learned_at=?""", (r["m"],))
+        out = {}
+        for x in cur.fetchall():
+            d = dict(x); d["label"] = RULES.get(d["rule_key"], {}).get("label", d["rule_key"])
+            out.setdefault(d["strategy"], {})[d["regime"]] = d
+        return out
+    finally:
+        if own:
+            conn.close()
+
+
+def active_strategies(regime: str, cur=None) -> list:
+    """오늘 국면에서 '지금 먹히는' 전략들 — 그 매도 규칙 기준 평균이 높은 순."""
+    pol = strategy_policy(cur)
+    rows = [(st, g.get(regime) or g.get("전체")) for st, g in pol.items()]
+    rows = [(st, r) for st, r in rows if r and r.get("active")]
+    rows.sort(key=lambda x: -(x[1].get("avg") or 0))
+    return [st for st, _ in rows]
+
+
+def rule_for_strategy(strategy: str, regime: str, cur=None) -> tuple:
+    """그 전략으로 산 포지션의 매도 규칙 → (규칙키, 규칙). 전략 정책이 없으면 전체 규칙."""
+    g = (strategy_policy(cur).get(strategy) or {})
+    r = g.get(regime) or g.get("전체")
+    if r and r.get("rule_key") in RULES:
+        return r["rule_key"], RULES[r["rule_key"]]
+    _, k, rule = rule_for_today(cur)
+    return k, rule
+
+
+def _notify_strats(prev: set, new: set, strat: dict):
+    try:
+        from telegram_bot import send_message
+        lab = lambda s: STRAT_LABEL.get(s, s)
+        lines = ["🎓 섀도우 T 매수 전략 변경 (학습 결과)"]
+        if new - prev:
+            lines.append("➕ 새로 씀: " + ", ".join(lab(s) for s in sorted(new - prev)))
+        if prev - new:
+            lines.append("➖ 그만 씀: " + ", ".join(lab(s) for s in sorted(prev - new)))
+        for s in sorted(new):
+            r = strat["rows"].get(s, {}).get("전체", {})
+            lines.append(f"  · {lab(s)}: {RULES.get(r.get('rule'), {}).get('label', r.get('rule'))}"
+                         f" — {r.get('n')}건 승률 {r.get('win')}% 평균 {r.get('avg')}%")
+        if not new:
+            lines.append("지금 먹히는 전략이 없어 T는 새로 사지 않고 쉽니다.")
+        lines.append("\n※ 가상매매. 섀도우 전략별 최근 매수 자리를 매도 규칙과 함께 매일 다시 채점합니다.")
+        send_message("\n".join(lines))
+    except Exception as e:
+        logger.error(f"[trader exits] 전략 알림 실패: {e}")
 
 
 def current_policy(cur=None) -> dict:
@@ -332,7 +458,17 @@ def status() -> dict:
         r = cur.fetchone()
         table = json.loads(r["table_json"]) if r else {}
         labels = {k: v["label"] for k, v in RULES.items()}; labels["BENCH"] = BENCH["label"]
-        return {"policy": pol, "table": table, "labels": labels,
+        sp = strategy_policy(cur)
+        today = regime_on(datetime.now().strftime("%Y-%m-%d") + " 23:59")
+        strategies = []
+        for st, g in sp.items():
+            r = g.get(today) or g.get("전체") or {}
+            strategies.append({"strategy": st, "label": STRAT_LABEL.get(st, st), "rule_key": r.get("rule_key"),
+                               "rule_label": r.get("label"), "n": r.get("n"), "win": r.get("win"),
+                               "avg": r.get("avg"), "bench_win": r.get("bench_win"),
+                               "bench_avg": r.get("bench_avg"), "active": bool(r.get("active"))})
+        strategies.sort(key=lambda x: (not x["active"], -(x["avg"] or -99)))
+        return {"policy": pol, "table": table, "labels": labels, "strategies": strategies,
                 "today_regime": regime_on(datetime.now().strftime("%Y-%m-%d") + " 23:59")}
     finally:
         conn.close()

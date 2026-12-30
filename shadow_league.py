@@ -144,6 +144,38 @@ SHADOW_RULEPAIR = {
 # ⚠️ 이 owner는 위 '청산 규칙 통일 원칙'의 의도적 예외다 — G/H처럼 청산 자체가 측정 대상.
 SHADOW_TRADER = {"SHADOW_T": {"base": "SHADOW_A"}}
 TRADER_STOP_BLOCK = -5.0      # T가 이 이하로 판 종목은 EXIT_DAYS 동안 재진입 금지(손절 직후 되사기 방지)
+# [v3.237.0] 사용자(12-30): "A뿐 아니라 전체적으로." → 매수도 학습한다. trader_exits가 매일
+# 전략×매도 규칙을 채점해 '지금 먹히는' 전략(활성)을 고르고, T는 그 전략들의 매수 신호로 산 뒤
+# **그 전략에 맞게 학습된 매도 규칙**으로 판다. 'base'(A)는 학습 기록이 아직 없을 때의 대체값.
+# ⚠️ 이로써 A−T는 더 이상 '매도 효과'만이 아니다 — 비교 대상은 섀도우 전체·랜덤(E)이다(V38).
+
+
+def _trader_via(buy_reason) -> str:
+    """T 보유분이 어느 전략 신호로 샀는지 — buy_reason JSON의 via. 없으면 A(초기 보유분)."""
+    import json as _json
+    br = str(buy_reason or "")
+    if " | {" in br and not br.startswith("{"):
+        br = br.split(" | ", 1)[1]
+    try:
+        return _json.loads(br).get("via") or "SHADOW_A"
+    except Exception:
+        return "SHADOW_A"
+
+
+def _trader_strategies(ctx: dict, cur) -> list:
+    """오늘 국면에서 T가 따를 매수 전략들 (사이클당 1회 조회). 학습 기록이 없으면 A."""
+    if "trader_strats" not in ctx:
+        try:
+            import trader_exits as _tx
+            g = _tx.regime_on(datetime.now().strftime("%Y-%m-%d") + " 23:59")
+            if _tx.strategy_policy(cur):
+                ctx["trader_strats"] = _tx.active_strategies(g, cur)
+            else:
+                ctx["trader_strats"] = [SHADOW_TRADER["SHADOW_T"]["base"]]
+        except Exception as e:
+            logger.error(f"[shadow] T 전략 조회 실패: {e}")
+            ctx["trader_strats"] = []
+    return ctx["trader_strats"]
 
 SHADOWS = ("SHADOW_A", "SHADOW_B", "SHADOW_C", "SHADOW_D", "SHADOW_E", "SHADOW_F",
            "SHADOW_G", "SHADOW_H") + tuple(SHADOW_ADDON) + tuple(SHADOW_RULEPAIR) + tuple(SHADOW_TRADER)
@@ -642,6 +674,10 @@ def run_shadow_cycle(candidates: list, kr_open: bool, us_open: bool, force: bool
                         if "trader_rule" not in ctx:
                             ctx["trader_rule"] = _tx.rule_for_today(cur)
                         _g, _rk, _rule = ctx["trader_rule"]
+                        # [v3.237.0] 어느 전략 신호로 샀는지(via)에 맞는 매도 규칙. 기록이 없는
+                        # 초기 보유분(12-28~30)은 A 신호로 산 것이다.
+                        _via = _trader_via(h.get("buy_reason"))
+                        _rk, _rule = _tx.rule_for_strategy(_via, _g, cur)
                         bp = float(h["buy_price"])
                         peak = max(float(h.get("peak_price") or bp), bp)
                         _now = datetime.now()
@@ -654,7 +690,7 @@ def run_shadow_cycle(candidates: list, kr_open: bool, us_open: bool, force: bool
                                         (float(px), owner.upper(), tk))
                             conn.commit()
                         elif reason:
-                            reason += f" · {held_days}일 보유"
+                            reason += f" · {_via.replace('SHADOW_', '')} 신호로 산 것 · {held_days}일 보유"
                     except Exception as e:
                         logger.error(f"[shadow] T 매도 판정 실패 {tk}: {e}")
                         if net <= EXIT_DISASTER:
@@ -720,8 +756,22 @@ def run_shadow_cycle(candidates: list, kr_open: bool, us_open: bool, force: bool
                     if not _brake_exception(ind, tk, ctx):
                         continue
                     _brake_ex = True
-                ok, mult, note = _wants_buy(owner, ind, tk=tk, ctx=ctx,
-                                            blocked_reason=blocked.get(tk))
+                _via = None
+                if owner in SHADOW_TRADER:
+                    # [v3.237.0] 학습형 — '지금 먹히는' 전략들의 매수 신호 중 하나라도 나오면 산다.
+                    # 학습 표본이 국내뿐이라 국내만 산다. 먹히는 전략이 없으면 쉰다.
+                    if _mkt != "국내":
+                        continue
+                    ok = False
+                    for _st in _trader_strategies(ctx, cur):
+                        ok, mult, note = _wants_buy(_st, ind, tk=tk, ctx=ctx)
+                        if ok:
+                            _via = _st
+                            note = f"[{_st.replace('SHADOW_', '')} 신호] {note}"
+                            break
+                else:
+                    ok, mult, note = _wants_buy(owner, ind, tk=tk, ctx=ctx,
+                                                blocked_reason=blocked.get(tk))
                 if not ok:
                     continue
                 if _brake_ex:
@@ -743,6 +793,7 @@ def run_shadow_cycle(candidates: list, kr_open: bool, us_open: bool, force: bool
                 import json as _json
                 _ctx_rec = _json.dumps({
                     "note": note, "regime": (regimes or {}).get(market, "?"),
+                    **({"via": _via} if _via else {}),
                     "bb": ind.get("bb_pctb"), "m5": ind.get("mom_5"), "rsi": ind.get("rsi"),
                     "vr": ind.get("vol_ratio"), "ml7": ind.get("ml_d7"), "ma20d": ind.get("ma20_dist"),
                     "p52": ind.get("pos_52w"),
@@ -1179,7 +1230,7 @@ def shadow_league_status() -> dict:
              "SHADOW_C2": "섀도우 C2 (이슈×구간 · 반복 등장 제외) ⭐검증중",
              "SHADOW_C3": "섀도우 C3 (구간만 · 시나리오 면제) ⭐검증중",
              "SHADOW_C4": "섀도우 C4 (이슈×구간 · 시장판단 '관망'일 휴식) ⭐검증중",
-             "SHADOW_T": "섀도우 T (학습형 트레이더 · A 매수 · 매도 규칙 매일 학습) ⭐검증중"}
+             "SHADOW_T": "섀도우 T (학습형 트레이더 · 먹히는 전략으로 사고 학습한 규칙으로 판다) ⭐검증중"}
     try:
         for owner in ("AI_AGENT",) + SHADOWS:
             cur.execute(
